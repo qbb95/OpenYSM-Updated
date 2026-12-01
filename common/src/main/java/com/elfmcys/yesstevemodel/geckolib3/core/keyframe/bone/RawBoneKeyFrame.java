@@ -1,7 +1,6 @@
 package com.elfmcys.yesstevemodel.geckolib3.core.keyframe.bone;
 
 import com.elfmcys.yesstevemodel.geckolib3.core.molang.value.IValue;
-import com.elfmcys.yesstevemodel.geckolib3.core.molang.value.FloatValue;
 import com.elfmcys.yesstevemodel.geckolib3.core.molang.value.RotationValue;
 
 @SuppressWarnings("FieldMayBeFinal,unused")
@@ -30,28 +29,31 @@ public class RawBoneKeyFrame {
     public Vector3v preValue;
     public Vector3v postValue;
 
-    private IValue getValue(IValue value, double primitive, boolean isRotation, boolean flip) {
-        if (value == null) {
-            if (isRotation) {
-                return new FloatValue(RotationValue.convert((float) primitive, flip));
-            }
-            return new FloatValue((float) primitive);
-        }
-        if (isRotation) {
-            return new RotationValue(value, flip);
-        }
-        return value;
+    private static IValue getExpression(IValue value, boolean isRotation, boolean flip) {
+        return value != null && isRotation ? new RotationValue(value, flip) : value;
+    }
+
+    private static float getConstant(double primitive, boolean isRotation, boolean flip) {
+        float value = (float) primitive;
+        if (isRotation) value = RotationValue.convert(value, flip);
+        return Float.isNaN(value) ? 0.0f : value;
+    }
+
+    private static Vector3v point(IValue x, IValue y, IValue z, double px, double py, double pz, boolean isRotation) {
+        return new Vector3v(getExpression(x, isRotation, true), getExpression(y, isRotation, true),
+                getExpression(z, isRotation, false), getConstant(px, isRotation, true),
+                getConstant(py, isRotation, true), getConstant(pz, isRotation, false));
     }
 
     public void init(boolean isRotation) {
         if (this.preValue != null) {
             return;
         }
-        this.preValue = new Vector3v(getValue(this.preXValue, this.preX, isRotation, true), getValue(this.preYValue, this.preY, isRotation, true), getValue(this.preZValue, this.preZ, isRotation, false));
+        this.preValue = point(this.preXValue, this.preYValue, this.preZValue, this.preX, this.preY, this.preZ, isRotation);
         if (this.contiguous) {
             this.postValue = this.preValue;
         } else {
-            this.postValue = new Vector3v(getValue(this.postXValue, this.postX, isRotation, true), getValue(this.postYValue, this.postY, isRotation, true), getValue(this.postZValue, this.postZ, isRotation, false));
+            this.postValue = point(this.postXValue, this.postYValue, this.postZValue, this.postX, this.postY, this.postZ, isRotation);
         }
 
         if (easingType == null) easingType = EasingType.LINEAR;

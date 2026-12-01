@@ -15,17 +15,28 @@ public class YSMBinaryDeserializer implements AutoCloseable{
     private final YSMByteBuf reader;
     private final int format;
     private final RawYsmModel model;
+    private final boolean deferBoneTracks;
 
     public YSMBinaryDeserializer(byte[] decompressedData) {
         this.reader = new YSMByteBuf(Unpooled.wrappedBuffer(decompressedData));
         this.format = (int) this.reader.readDword();
+        this.deferBoneTracks = false;
         this.model = new RawYsmModel();
         this.model.formatVersion = this.format;
     }
 
     public YSMBinaryDeserializer(byte[] decompressedData, int format) {
-        this.reader = new YSMByteBuf(Unpooled.wrappedBuffer(decompressedData));
+        this(decompressedData, format, false);
+    }
+
+    public YSMBinaryDeserializer(byte[] decompressedData, int format, boolean deferBoneTracks) {
+        this(decompressedData, decompressedData.length, format, deferBoneTracks);
+    }
+
+    public YSMBinaryDeserializer(byte[] decompressedData, int length, int format, boolean deferBoneTracks) {
+        this.reader = new YSMByteBuf(Unpooled.wrappedBuffer(decompressedData, 0, length));
         this.format = format;
+        this.deferBoneTracks = deferBoneTracks;
         this.model = new RawYsmModel();
         this.model.formatVersion = this.format;
     }
@@ -728,13 +739,19 @@ public class YSMBinaryDeserializer implements AutoCloseable{
             }
 
             int boneCount = reader.readVarInt();
-            for (int i = 0; i < boneCount; ++i) {
-                RawYsmModel.RawBoneAnimation ba = new RawYsmModel.RawBoneAnimation();
-                ba.boneName = reader.readString();
-                parseChannel(ba.rotation);
-                parseChannel(ba.position);
-                parseChannel(ba.scale);
-                anim.boneAnimations.add(ba);
+            if (deferBoneTracks && boneCount > 0) {
+                int start = reader.getOffset();
+                for (int i = 0; i < boneCount; i++) {
+                    skipString();
+                    skipChannel();
+                    skipChannel();
+                    skipChannel();
+                }
+                anim.deferredBoneCount = boneCount;
+                anim.deferredBoneTracks = new byte[reader.getOffset() - start];
+                reader.getRawBuf().getBytes(start, anim.deferredBoneTracks);
+            } else {
+                readBoneTracks(anim.boneAnimations, boneCount);
             }
 
             // Timeline
@@ -765,6 +782,49 @@ public class YSMBinaryDeserializer implements AutoCloseable{
         return animFile;
     }
 
+    static List<RawYsmModel.RawBoneAnimation> readDeferredBoneTracks(byte[] data, int count) {
+        try (YSMBinaryDeserializer deserializer = new YSMBinaryDeserializer(data, 32)) {
+            List<RawYsmModel.RawBoneAnimation> tracks = new ArrayList<>(count);
+            deserializer.readBoneTracks(tracks, count);
+            return tracks;
+        }
+    }
+
+    private void readBoneTracks(List<RawYsmModel.RawBoneAnimation> tracks, int count) {
+        for (int i = 0; i < count; i++) {
+            RawYsmModel.RawBoneAnimation track = new RawYsmModel.RawBoneAnimation();
+            track.boneName = reader.readString();
+            parseChannel(track.rotation);
+            parseChannel(track.position);
+            parseChannel(track.scale);
+            tracks.add(track);
+        }
+    }
+
+    private void skipChannel() {
+        int frameCount = reader.readVarInt();
+        for (int frame = 0; frame < frameCount; frame++) {
+            reader.getRawBuf().skipBytes(Float.BYTES);
+            reader.readVarInt();
+            skipKeyframePoint();
+            if (reader.readVarInt() > 0) skipKeyframePoint();
+        }
+    }
+
+    private void skipKeyframePoint() {
+        for (int axis = 0; axis < 3; axis++) {
+            switch (reader.readByte()) {
+                case 0x01 -> reader.getRawBuf().skipBytes(Float.BYTES);
+                case 0x02 -> skipString();
+                default -> { }
+            }
+        }
+    }
+
+    private void skipString() {
+        reader.getRawBuf().skipBytes(reader.readVarInt());
+    }
+
     private void parseChannel(List<RawYsmModel.RawKeyframe> channel) {
         int keyframeCount = reader.readVarInt();
         if (keyframeCount == 0) return;
@@ -774,36 +834,28 @@ public class YSMBinaryDeserializer implements AutoCloseable{
             kf.timestamp = reader.readFloat() / 20.0f;
             kf.interpolationMode = reader.readVarInt();
 
-            Object[] firstData = new Object[3];
-            for (int j = 0; j < 3; j++) {
-                byte datatype = reader.readByte();
-                if (datatype == 0x01) {
-                    firstData[j] = reader.readFloat();
-                } else if (datatype == 0x02) {
-                    firstData[j] = reader.readString();
-                }
-            }
-
+            Object[] firstData = readKeyframePoint();
             kf.hasPreData = reader.readVarInt() > 0;
             if (kf.hasPreData) {
-                for (int j = 0; j < 3; j++) {
-                    byte datatype = reader.readByte();
-                    if (datatype == 0x01) {
-                        kf.postData[j] = reader.readFloat();
-                    } else if (datatype == 0x02) {
-                        kf.postData[j] = reader.readString();
-                    }
-                }
-
                 kf.preData = firstData;
-                kf.hasPreData = true;
+                kf.postData = readKeyframePoint();
             } else {
-
                 kf.postData = firstData;
-                kf.hasPreData = false;
             }
             channel.add(kf);
         }
+    }
+
+    private Object[] readKeyframePoint() {
+        Object[] values = new Object[3];
+        for (int axis = 0; axis < values.length; axis++) {
+            values[axis] = switch (reader.readByte()) {
+                case 0x01 -> reader.readFloat();
+                case 0x02 -> reader.readString();
+                default -> null;
+            };
+        }
+        return values;
     }
 
     private void parseAnimationControllers(List<RawYsmModel.RawAnimationControllerFile> targetList, boolean readName) {
@@ -980,7 +1032,7 @@ public class YSMBinaryDeserializer implements AutoCloseable{
     }
 
     @Override
-    public void close() throws Exception {
+    public void close() {
         if (reader != null) {
             reader.close();
         }

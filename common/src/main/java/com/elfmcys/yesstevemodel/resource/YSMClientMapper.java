@@ -1,6 +1,5 @@
 package com.elfmcys.yesstevemodel.resource;
 
-import com.elfmcys.yesstevemodel.NativeLibLoader;
 import com.elfmcys.yesstevemodel.YesSteveModel;
 import com.elfmcys.yesstevemodel.audio.AudioCodec;
 import com.elfmcys.yesstevemodel.audio.AudioTrackData;
@@ -45,7 +44,6 @@ import org.gagravarr.ogg.OggFile;
 import org.gagravarr.ogg.OggPacketReader;
 import org.gagravarr.opus.OpusFile;
 import org.gagravarr.vorbis.VorbisFile;
-import org.joml.Vector2f;
 import org.joml.Vector3f;
 import rip.ysm.imagestream.avif.AvifDecoder;
 import rip.ysm.imagestream.webp.WebpDecoder;
@@ -55,13 +53,23 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.io.IOException;
+import java.util.zip.CRC32;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.stream.IntStream;
 
 public class YSMClientMapper {
 
-    public static class TranslucencyScanner {
+    private interface FaceScan {
+        int scan(RawYsmModel.RawFace face);
+        boolean[] getResults();
+    }
+
+    public static class TranslucencyScanner implements FaceScan {
         private final BufferedImage[] images;
         private final boolean[] results;
         private final byte[][] alphaCache;
@@ -72,9 +80,13 @@ public class YSMClientMapper {
         public static final int STATE_TRANSLUCENT = 2;
 
         public TranslucencyScanner(BufferedImage[] images, int expectedCount) {
+            this(images, expectedCount, new byte[images.length][]);
+        }
+
+        private TranslucencyScanner(BufferedImage[] images, int expectedCount, byte[][] alphaCache) {
             this.images = images;
             this.results = new boolean[Math.max(expectedCount, images.length)];
-            this.alphaCache = new byte[images.length][];
+            this.alphaCache = alphaCache;
 //            this.remaining = images.length;
 //
 //            for (BufferedImage image : images) {
@@ -103,11 +115,23 @@ public class YSMClientMapper {
             int height = img.getHeight();
             alpha = new byte[width * height];
             int[] row = new int[width];
-            for (int y = 0; y < height; y++) {
-                img.getRGB(0, y, width, 1, row, 0, width);
-                int rowOffset = y * width;
-                for (int x = 0; x < width; x++) {
-                    alpha[rowOffset + x] = (byte) (row[x] >>> 24);
+            var alphaRaster = img.getAlphaRaster();
+            if (alphaRaster != null && alphaRaster.getSampleModel().getSampleSize(0) == 8
+                    && img.getColorModel().getComponentSize(img.getColorModel().getNumColorComponents()) == 8) {
+                for (int y = 0; y < height; y++) {
+                    alphaRaster.getSamples(0, y, width, 1, 0, row);
+                    int rowOffset = y * width;
+                    for (int x = 0; x < width; x++) {
+                        alpha[rowOffset + x] = (byte) row[x];
+                    }
+                }
+            } else {
+                for (int y = 0; y < height; y++) {
+                    img.getRGB(0, y, width, 1, row, 0, width);
+                    int rowOffset = y * width;
+                    for (int x = 0; x < width; x++) {
+                        alpha[rowOffset + x] = (byte) (row[x] >>> 24);
+                    }
                 }
             }
             alphaCache[index] = alpha;
@@ -133,6 +157,10 @@ public class YSMClientMapper {
                 hasValidImage = true;
 
                 BufferedImage img = images[i];
+                if (!img.getColorModel().hasAlpha()) {
+                    faceHasVisiblePixel = true;
+                    continue;
+                }
                 int imgW = img.getWidth();
                 int imgH = img.getHeight();
                 byte[] alphaMap = alphaOf(i);
@@ -171,12 +199,12 @@ public class YSMClientMapper {
                             imageHasTransparentPixel = true;
                         }
 
-                        if (imageHasVisiblePixel && imageHasTransparentPixel && imageHasColoredTranslucentPixel) {
+                        if (imageHasVisiblePixel && imageHasTransparentPixel && (imageHasColoredTranslucentPixel || results[i])) {
                             break;
                         }
                     }
 
-                    if (imageHasVisiblePixel && imageHasTransparentPixel && imageHasColoredTranslucentPixel) {
+                    if (imageHasVisiblePixel && imageHasTransparentPixel && (imageHasColoredTranslucentPixel || results[i])) {
                         break;
                     }
                 }
@@ -198,6 +226,101 @@ public class YSMClientMapper {
             if (!faceHasVisiblePixel) return STATE_INVISIBLE;
             if (faceHasTransparentPixel) return STATE_TRANSLUCENT;
             return STATE_OPAQUE;
+        }
+    }
+
+    private static int faceCount(RawYsmModel.RawGeometry geometry) {
+        int count = 0;
+        if (geometry != null) {
+            for (RawYsmModel.RawBone bone : geometry.bones) {
+                for (RawYsmModel.RawCube cube : bone.cubes) count += cube.faces.size();
+            }
+        }
+        return count;
+    }
+
+    private static final class StoredFaceScan implements FaceScan {
+        private final FaceScan recorder;
+        private final byte[] states;
+        private final boolean[] results;
+        private int offset;
+
+        StoredFaceScan(RawYsmModel.RawGeometry geometry, FaceScan recorder, int textureCount) {
+            this(recorder, new byte[faceCount(geometry)], new boolean[textureCount]);
+        }
+
+        StoredFaceScan(FaceScan recorder, byte[] states, boolean[] results) {
+            this.recorder = recorder;
+            this.states = states;
+            this.results = results;
+        }
+
+        public int scan(RawYsmModel.RawFace face) {
+            if (recorder != null) states[offset] = (byte) recorder.scan(face);
+            return states[offset++];
+        }
+
+        public boolean[] getResults() {
+            return recorder == null ? results : recorder.getResults();
+        }
+    }
+
+    private record AlphaCache(StoredFaceScan main, StoredFaceScan arm) {
+        static AlphaCache read(Path path, RawYsmModel.RawGeometry main, RawYsmModel.RawGeometry arm, int textureCount) {
+            if (path == null || !Files.isRegularFile(path)) return null;
+            int mainCount = faceCount(main);
+            int armCount = faceCount(arm);
+            long length = (long) mainCount + armCount + 2L * textureCount + Integer.BYTES;
+            try {
+                if (Files.size(path) != length) return null;
+                byte[] bytes = Files.readAllBytes(path);
+                if (bytes.length != length) return null;
+                int payloadLength = bytes.length - Integer.BYTES;
+                CRC32 crc = new CRC32();
+                crc.update(bytes, 0, payloadLength);
+                if ((int) crc.getValue() != ByteBuffer.wrap(bytes, payloadLength, Integer.BYTES).getInt()) return null;
+                ByteBuffer buffer = ByteBuffer.wrap(bytes);
+                return new AlphaCache(readScan(buffer, mainCount, textureCount), readScan(buffer, armCount, textureCount));
+            } catch (IOException | IllegalArgumentException e) {
+                return null;
+            }
+        }
+
+        private static StoredFaceScan readScan(ByteBuffer buffer, int faces, int textures) {
+            byte[] states = new byte[faces];
+            buffer.get(states);
+            for (byte state : states) {
+                if (state < 0 || state > TranslucencyScanner.STATE_TRANSLUCENT) throw new IllegalArgumentException();
+            }
+            boolean[] results = new boolean[textures];
+            for (int i = 0; i < textures; i++) results[i] = buffer.get() != 0;
+            return new StoredFaceScan(null, states, results);
+        }
+
+        static void write(Path path, StoredFaceScan main, StoredFaceScan arm) {
+            int length = main.states.length + arm.states.length + main.getResults().length + arm.getResults().length;
+            ByteBuffer buffer = ByteBuffer.allocate(length + Integer.BYTES);
+            for (StoredFaceScan scan : new StoredFaceScan[]{main, arm}) {
+                buffer.put(scan.states);
+                for (boolean result : scan.getResults()) buffer.put((byte) (result ? 1 : 0));
+            }
+            CRC32 crc = new CRC32();
+            crc.update(buffer.array(), 0, length);
+            buffer.putInt((int) crc.getValue());
+            Path temp = null;
+            try {
+                temp = Files.createTempFile(path.getParent(), "alpha-", ".tmp");
+                Files.write(temp, buffer.array());
+                Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (IOException ignored) {
+                // Alpha data is optional and will be recomputed on a cache miss.
+            } finally {
+                if (temp != null) {
+                    try {
+                        Files.deleteIfExists(temp);
+                    } catch (IOException ignored) { }
+                }
+            }
         }
     }
 
@@ -266,13 +389,19 @@ public class YSMClientMapper {
     }
 
     public static ClientModelInfo buildParsedBundle(RawYsmModel raw, String modelId) {
+        return buildParsedBundle(raw, modelId, null);
+    }
+
+    public static ClientModelInfo buildParsedBundle(RawYsmModel raw, String modelId, Path alphaCache) {
         Map<String, OuterFileTexture> mainTextures = new LinkedHashMap<>();
         int textureCount = Math.max(1, raw.mainEntity.textures.size());
 
+        AlphaCache cached = AlphaCache.read(alphaCache, raw.mainEntity.mainModel, raw.mainEntity.armModel, textureCount);
         List<BufferedImage> imagesList = new ArrayList<>();
 
         for (RawYsmModel.RawTexture rt : raw.mainEntity.textures.values()) {
-            BufferedImage img = decodeToImage(rt.data, rt.imageFormat, rt.width, rt.height);
+            BufferedImage img = cached == null || rt.imageFormat != 2
+                    ? decodeToImage(rt.data, rt.imageFormat, rt.width, rt.height) : null;
             imagesList.add(img);
 
             byte[] processedData = (rt.imageFormat == 2) ? rt.data : encodeToPng(img, rt.data);
@@ -302,16 +431,27 @@ public class YSMClientMapper {
 
         GeometryDescription context = buildContext(raw.mainEntity.mainModel);
 
-        BufferedImage[] imagesArray = imagesList.toArray(new BufferedImage[0]);
-        TranslucencyScanner mainScanner = raw.mainEntity.mainModel != null ?
-                new TranslucencyScanner(imagesArray, textureCount) : null;
-        TranslucencyScanner armScanner = raw.mainEntity.armModel != null ?
-                new TranslucencyScanner(imagesArray, textureCount) : null;
-
-        GeoModel mainMesh = buildMesh(raw.mainEntity.mainModel, context, textureCount, mainScanner, raw.properties.allCutout);
-        GeoModel armMesh = raw.mainEntity.armModel != null ? buildMesh(raw.mainEntity.armModel, context, textureCount, armScanner, raw.properties.allCutout) : mainMesh;
-
-//        System.out.println(modelId + Arrays.toString(mainMesh.translucentTexture));
+        FaceScan mainScan;
+        FaceScan armScan;
+        if (cached != null) {
+            mainScan = cached.main;
+            armScan = cached.arm;
+        } else {
+            BufferedImage[] imagesArray = imagesList.toArray(new BufferedImage[0]);
+            byte[][] alphaPlanes = new byte[imagesArray.length][];
+            mainScan = new TranslucencyScanner(imagesArray, textureCount, alphaPlanes);
+            armScan = new TranslucencyScanner(imagesArray, textureCount, alphaPlanes);
+            if (alphaCache != null) {
+                mainScan = new StoredFaceScan(raw.mainEntity.mainModel, mainScan, textureCount);
+                armScan = new StoredFaceScan(raw.mainEntity.armModel, armScan, textureCount);
+            }
+        }
+        GeoModel mainMesh = buildMesh(raw.mainEntity.mainModel, context, textureCount, mainScan, raw.properties.allCutout);
+        GeoModel armMesh = raw.mainEntity.armModel != null
+                ? buildMesh(raw.mainEntity.armModel, context, textureCount, armScan, raw.properties.allCutout) : mainMesh;
+        if (cached == null && alphaCache != null) {
+            AlphaCache.write(alphaCache, (StoredFaceScan) mainScan, (StoredFaceScan) armScan);
+        }
 
         GeoModel[] meshes = new GeoModel[]{mainMesh, armMesh};
 
@@ -341,7 +481,7 @@ public class YSMClientMapper {
         return new ClientModelInfo(mainModelData, extraItemModels, extraEntityModels, extraResources, modelInfo, avatarTextures, extraTextures);
     }
 
-    private static GeoModel buildMesh(RawYsmModel.RawGeometry rawGeo, GeometryDescription context, int textureCount, TranslucencyScanner scanner, boolean allCutout) {
+    private static GeoModel buildMesh(RawYsmModel.RawGeometry rawGeo, GeometryDescription context, int textureCount, FaceScan scanner, boolean allCutout) {
         if (rawGeo == null || rawGeo.bones.isEmpty()) {
             boolean[] fallbackArray = scanner != null ? scanner.getResults() : new boolean[Math.max(1, textureCount)];
             return buildMesh(new GeoBone[0], new HashMap<>(), context, fallbackArray);
@@ -391,56 +531,12 @@ public class YSMClientMapper {
                         forceCull = true;
                     }
 
-                    GeoModel.BakedQuad bq = new GeoModel.BakedQuad();
-                    bq.normal = new Vector3f(rf.normal[0], rf.normal[1], rf.normal[2]);
-                    bq.positions = new Vector3f[4];
-                    bq.uvs = new Vector2f[4];
-                    for (int i = 0; i < 4; i++) {
-                        float px = rf.positions[i][0];
-                        float py = rf.positions[i][1];
-                        float pz = rf.positions[i][2];
-
-                        bq.positions[i] = new Vector3f(px, py, pz);
-                        bq.uvs[i] = new Vector2f(rf.u[i], rf.v[i]);
-                    }
-                    bc.quads.add(bq);
+                    bc.quads.add(new GeoModel.BakedQuad(rf.positions, rf.u, rf.v, rf.normal));
                     validFaceCount++;
                 }
 
-                boolean isZeroThickness = true;
-                if (!bc.quads.isEmpty()) {
-                    Vector3f baseNormal = bc.quads.get(0).normal;
-                    Vector3f basePos = bc.quads.get(0).positions[0];
-
-                    for (GeoModel.BakedQuad q : bc.quads) {
-                        for (int i = 0; i < 4; i++) {
-                            Vector3f pos = q.positions[i];
-                            float dx = pos.x - basePos.x;
-                            float dy = pos.y - basePos.y;
-                            float dz = pos.z - basePos.z;
-
-                            float distance = dx * baseNormal.x + dy * baseNormal.y + dz * baseNormal.z;
-
-                            if (Math.abs(distance) > 1e-3f) {
-                                isZeroThickness = false;
-                                break;
-                            }
-                        }
-                        if (!isZeroThickness) break;
-                    }
-                } else {
-                    isZeroThickness = false;
-                }
-
-                if (forceCull) {
-                    bc.cullable = true;
-                } else if (hasTranslucentFace) {
-                    bc.cullable = false;
-                } else if (isZeroThickness && validFaceCount > 1) {
-                    bc.cullable = true;
-                } else {
-                    bc.cullable = validFaceCount >= 5;
-                }
+                bc.cullable = forceCull || (!hasTranslucentFace && (validFaceCount >= 5
+                        || (validFaceCount > 1 && isZeroThickness(bc))));
 
                 if (!bc.quads.isEmpty()) {
                     bb.cubes.add(bc);
@@ -471,8 +567,21 @@ public class YSMClientMapper {
         GeoModel mesh = buildMesh(geoBones.toArray(new GeoBone[0]), parentMap, context, translucencyArray);
 
         mesh.bakedBones = bakedBones;
-        if (NativeLibLoader.isLoaded()) mesh.buildNativeCache();
         return mesh;
+    }
+
+    private static boolean isZeroThickness(GeoModel.BakedCube cube) {
+        GeoModel.BakedQuad base = cube.quads.get(0);
+        for (GeoModel.BakedQuad quad : cube.quads) {
+            for (int vertex = 0; vertex < 4; vertex++) {
+                float dx = quad.x(vertex) - base.x(0);
+                float dy = quad.y(vertex) - base.y(0);
+                float dz = quad.z(vertex) - base.z(0);
+                float distance = dx * base.normalX() + dy * base.normalY() + dz * base.normalZ();
+                if (Math.abs(distance) > 1e-3f) return false;
+            }
+        }
+        return true;
     }
 
     private static Map<String, Animation> buildAnimations(RawYsmModel.RawAnimationFile animFile, boolean mergeMultilineExpr) {
@@ -482,16 +591,9 @@ public class YSMClientMapper {
             if (ra.loopMode == 1) loopMode = ILoopType.EDefaultLoopTypes.LOOP;
             else if (ra.loopMode == 3) loopMode = ILoopType.EDefaultLoopTypes.HOLD_ON_LAST_FRAME;
 
-            List<BoneAnimation> boneAnims = new ArrayList<>();
-            for (RawYsmModel.RawBoneAnimation rba : ra.boneAnimations) {
-//                if (rba.boneName.equals("gun")) {
-//                    "".hashCode();
-//                }
-                List<BoneKeyFrame> rotFrames = parseKeyframes(rba.rotation, true);
-                List<BoneKeyFrame> posFrames = parseKeyframes(rba.position, false);
-                List<BoneKeyFrame> scaleFrames = parseKeyframes(rba.scale, false);
-                boneAnims.add(new BoneAnimation(rba.boneName, rotFrames, posFrames, scaleFrames));
-            }
+            List<BoneAnimation> boneAnims = ra.deferredBoneTracks == null
+                    ? buildBoneAnimations(ra.boneAnimations)
+                    : new DeferredBoneAnimations(ra.deferredBoneTracks, ra.deferredBoneCount);
 
             List<EventKeyFrame<String>> soundEffects = new ArrayList<>();
             for (RawYsmModel.RawSoundEffect rse : ra.soundEffects) {
@@ -515,14 +617,55 @@ public class YSMClientMapper {
                 }
             else blendWeight = null;
 
-            Animation anim = new Animation(ra.name, ra.length * 20.0f, loopMode, blendWeight, null, null, null, boneAnims.toArray(new BoneAnimation[0]), soundEffects.toArray(new EventKeyFrame[0]), new ParticleEventKeyFrame[0], timelineEvents.toArray(new EventKeyFrame[0]));
+            Animation anim = new Animation(ra.name, ra.length * 20.0f, loopMode, blendWeight, null, null, null, boneAnims, soundEffects.toArray(new EventKeyFrame[0]), new ParticleEventKeyFrame[0], timelineEvents.toArray(new EventKeyFrame[0]));
             result.put(ra.name, anim);
         }
         return result;
     }
 
+    private static List<BoneAnimation> buildBoneAnimations(List<RawYsmModel.RawBoneAnimation> tracks) {
+        List<BoneAnimation> animations = new ArrayList<>(tracks.size());
+        for (RawYsmModel.RawBoneAnimation track : tracks) {
+            animations.add(new BoneAnimation(track.boneName, parseKeyframes(track.rotation, true),
+                    parseKeyframes(track.position, false), parseKeyframes(track.scale, false)));
+        }
+        return animations;
+    }
+
+    private static final class DeferredBoneAnimations extends AbstractList<BoneAnimation> {
+        private final int count;
+        private byte[] encodedTracks;
+        private volatile List<BoneAnimation> loaded;
+
+        private DeferredBoneAnimations(byte[] encodedTracks, int count) {
+            this.encodedTracks = encodedTracks;
+            this.count = count;
+        }
+
+        @Override
+        public int size() {
+            return count;
+        }
+
+        @Override
+        public BoneAnimation get(int index) {
+            Objects.checkIndex(index, count);
+            List<BoneAnimation> animations = loaded;
+            if (animations == null) animations = load();
+            return animations.get(index);
+        }
+
+        private synchronized List<BoneAnimation> load() {
+            if (loaded == null) {
+                loaded = buildBoneAnimations(YSMBinaryDeserializer.readDeferredBoneTracks(encodedTracks, count));
+                encodedTracks = null;
+            }
+            return loaded;
+        }
+    }
+
     private static List<BoneKeyFrame> parseKeyframes(List<RawYsmModel.RawKeyframe> frames, boolean isRotation) {
-        List<RawBoneKeyFrame> builders = new ArrayList<>();
+        List<RawBoneKeyFrame> builders = new ArrayList<>(frames.size());
         for (RawYsmModel.RawKeyframe rk : frames) {
             RawBoneKeyFrame builder = new RawBoneKeyFrame();
             builder.startTick = rk.timestamp * 20.0f;
@@ -746,11 +889,7 @@ public class YSMClientMapper {
                 packet = reader.getNextPacket();
             }
 
-            ByteBuffer directBuf = ByteBuffer.allocateDirect(oggData.length);
-            directBuf.put(oggData);
-            directBuf.flip();
-
-            return new AudioTrackData(directBuf, codec.ordinal(), sampleRate, durationSamples);
+            return new AudioTrackData(ByteBuffer.wrap(oggData), codec.ordinal(), sampleRate, durationSamples);
         } catch (Exception e) {
             return null;
         }

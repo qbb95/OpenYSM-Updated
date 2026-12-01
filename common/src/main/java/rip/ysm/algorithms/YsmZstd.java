@@ -16,13 +16,12 @@ public class YsmZstd {
     }
 
     public static byte[] decompress(byte[] rawData, int offset, int length) throws IOException {
-/*
-        if(NativeLibLoader.isLoaded())
-            return YSMNative.ysmZstdDecompress(rawData);
-*/
+        return decompress(rawData, offset, length, null).bytes();
+    }
 
-        YsmZstd.washInPlace(rawData, offset, length);
-        return ZstdUtil.decompress(rawData, offset, length);
+    public static ZstdUtil.Decoded decompress(byte[] rawData, int offset, int length, ZstdUtil.Scratch scratch) {
+        washInPlace(rawData, offset, length);
+        return ZstdUtil.decompress(rawData, offset, length, scratch);
     }
 
     public static byte[] compress(byte[] rawData) {

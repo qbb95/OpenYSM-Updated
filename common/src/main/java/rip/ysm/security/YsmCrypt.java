@@ -99,8 +99,12 @@ public class YsmCrypt {
     }
 
     public static boolean verifyServerCache(byte[] cacheData, long hash1, long hash2) {
-        if (cacheData.length < 8) return false;
-        int payloadEnd = cacheData.length - 8;
+        return verifyServerCache(cacheData, cacheData.length, hash1, hash2);
+    }
+
+    static boolean verifyServerCache(byte[] cacheData, int length, long hash1, long hash2) {
+        if (length < 8 || length > cacheData.length) return false;
+        int payloadEnd = length - 8;
         long fileSignature = ByteBuffer.wrap(cacheData, payloadEnd, 8).order(ByteOrder.LITTLE_ENDIAN).getLong();
         CityHash ch = new CityHash();
         long calculatedHash = ch.hash64WithSeed(cacheData, 0, payloadEnd, SEED_CACHE_VERIFICATION);
@@ -372,6 +376,13 @@ public class YsmCrypt {
     }
 
     private static byte[] modifiedChaChaDecrypt(byte[] data, int dataOff, int dataLen, byte[] key, byte[] iv, long seed) throws Exception {
+        byte[] result = new byte[dataLen];
+        modifiedChaChaDecrypt(data, dataOff, dataLen, result, 0, key, iv, seed);
+        return result;
+    }
+
+    private static void modifiedChaChaDecrypt(byte[] data, int dataOff, int dataLen, byte[] result,
+                                              int resultOffset, byte[] key, byte[] iv, long seed) throws Exception {
         byte[] keyIv = new byte[56];
         System.arraycopy(key, 0, keyIv, 0, 32);
         System.arraycopy(iv, 0, keyIv, 32, 24);
@@ -385,23 +396,20 @@ public class YsmCrypt {
 
         XChaCha20 ctx = new XChaCha20(key, iv, rounds);
 
-        byte[] result = new byte[dataLen];
         int blockPointer = 0;
 
         while (blockPointer < dataLen) {
             if (blockPointer + nextRoundSize > dataLen) {
                 nextRoundSize = dataLen - blockPointer;
             }
-            ctx.processBytes(data, dataOff + blockPointer, result, blockPointer, nextRoundSize);
+            ctx.processBytes(data, dataOff + blockPointer, result, resultOffset + blockPointer, nextRoundSize);
             blockPointer += nextRoundSize;
 
             if (blockPointer < dataLen) {
-                long resHash = ch.hash64WithSeed(result, blockPointer - nextRoundSize, nextRoundSize, seed);
+                long resHash = ch.hash64WithSeed(result, resultOffset + blockPointer - nextRoundSize, nextRoundSize, seed);
                 nextRoundSize = ctx.updateStateYSM(resHash);
             }
         }
-
-        return result;
     }
 
     public static byte[] decrypt(byte[] packet, byte[] key) throws Exception {
@@ -476,13 +484,17 @@ public class YsmCrypt {
     }
 
     private static void mt19937XorInPlace(byte[] data, byte[] currentKeyIv, long seedDerivation) {
+        mt19937XorInPlace(data, 0, data.length, currentKeyIv, seedDerivation);
+    }
+
+    private static void mt19937XorInPlace(byte[] data, int offset, int end, byte[] currentKeyIv, long seedDerivation) {
         long mtSeed = new CityHash().hash64WithSeed(currentKeyIv, seedDerivation);
         MT19937 mt = new MT19937(mtSeed);
 
-        int i = 0;
-        while (i < data.length) {
+        int i = offset;
+        while (i < end) {
             long rnd = mt.extract_number();
-            for (int j = 0; j < 8 && i < data.length; ++j) {
+            for (int j = 0; j < 8 && i < end; ++j) {
                 byte keystreamByte = (byte) ((rnd >>> (j * 8)) & 0xFF);
                 data[i] = (byte) (data[i] ^ keystreamByte);
                 i++;
@@ -491,6 +503,21 @@ public class YsmCrypt {
     }
 
     public static byte[] read(byte[] cacheFileData, byte[] clientKey) throws Exception {
+        return readCache(cacheFileData, clientKey, false, null).bytes();
+    }
+
+    /** Decodes a freshly read cache buffer that will not be used again. */
+    public static byte[] readDisposableCache(byte[] cacheFileData, byte[] clientKey) throws Exception {
+        return readCache(cacheFileData, clientKey, true, null).bytes();
+    }
+
+    public static rip.ysm.zstd.ZstdUtil.Decoded readDisposableCache(byte[] cacheFileData, byte[] clientKey,
+            rip.ysm.zstd.ZstdUtil.Scratch scratch) throws Exception {
+        return readCache(cacheFileData, clientKey, true, scratch);
+    }
+
+    private static rip.ysm.zstd.ZstdUtil.Decoded readCache(byte[] cacheFileData, byte[] clientKey,
+            boolean disposable, rip.ysm.zstd.ZstdUtil.Scratch scratch) throws Exception {
         try (YSMByteBuf buf = new YSMByteBuf(Unpooled.wrappedBuffer(cacheFileData))) {
             buf.readVarInt();
             buf.readVarInt();
@@ -511,17 +538,30 @@ public class YsmCrypt {
             byte[] chachaKeyC = Arrays.copyOfRange(clientKey, 0, 32);
             byte[] chachaIvC = Arrays.copyOfRange(clientKey, 32, 56);
 
+            if (disposable) {
+                modifiedChaChaDecrypt(cacheFileData, headerEnd, payloadEnd - headerEnd, cacheFileData,
+                        headerEnd, chachaKeyC, chachaIvC, SEED_CACHE_DECRYPTION);
+                mt19937XorInPlace(cacheFileData, headerEnd, payloadEnd, clientKey, SEED_KEY_DERIVATION);
+                return decompressPayload(cacheFileData, headerEnd, payloadEnd, scratch);
+            }
+
             byte[] plainText = modifiedChaChaDecrypt(cacheFileData, headerEnd, payloadEnd - headerEnd, chachaKeyC, chachaIvC, SEED_CACHE_DECRYPTION);
             mt19937XorInPlace(plainText, clientKey, SEED_KEY_DERIVATION);
 
-            return decompressPayload(plainText);
+            return decompressPayload(plainText, 0, plainText.length, null);
         }
     }
 
     /** 载荷布局：2 字节头（低 10 位为 padding 长度）+ padding + zstd 数据。 */
     private static byte[] decompressPayload(byte[] plainText) throws IOException {
-        int n = ((plainText[0] & 0xFF) | ((plainText[1] & 0xFF) << 8)) & 0x3FF;
-        int zstdOffset = 2 + n;
-        return YsmZstd.decompress(plainText, zstdOffset, plainText.length - zstdOffset);
+        return decompressPayload(plainText, 0, plainText.length, null).bytes();
+    }
+
+    private static rip.ysm.zstd.ZstdUtil.Decoded decompressPayload(byte[] plainText, int offset, int end,
+            rip.ysm.zstd.ZstdUtil.Scratch scratch) throws IOException {
+        if (end - offset < 2) throw new IOException("Truncated model cache payload");
+        int padding = ((plainText[offset] & 0xFF) | ((plainText[offset + 1] & 0xFF) << 8)) & 0x3FF;
+        int zstdOffset = offset + 2 + padding;
+        return YsmZstd.decompress(plainText, zstdOffset, end - zstdOffset, scratch);
     }
 }

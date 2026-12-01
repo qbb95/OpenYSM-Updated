@@ -33,7 +33,6 @@ import net.minecraft.network.Connection;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import org.apache.commons.lang3.StringUtils;
-import org.apache.commons.lang3.tuple.Pair;
 import org.apache.logging.log4j.message.StringFormattedMessage;
 import org.jetbrains.annotations.Nullable;
 import rip.ysm.security.YSMByteBuf;
@@ -60,6 +59,8 @@ public class ClientModelManager {
     private static byte[] clientKey;
     private static String currentCacheFolderName;
     private static final AtomicInteger pendingModelsCount = new AtomicInteger(0);
+    private static final ThreadLocal<rip.ysm.zstd.ZstdUtil.Scratch> cacheDecodeScratch =
+            ThreadLocal.withInitial(rip.ysm.zstd.ZstdUtil.Scratch::new);
 
     /**
      * 解析阶段：解密 → 解压 → 二进制反序列化 → IR 构建。
@@ -67,8 +68,9 @@ public class ClientModelManager {
      * 并发度按堆大小收紧：解析峰值内存约为单模型解压后体积的数倍，
      * 低端机（小堆）并发过高会直接把「加载慢」变成「闪退」。
      */
+    private static final LinkedBlockingDeque<Runnable> modelParseQueue = new LinkedBlockingDeque<>();
     private static final ThreadPoolExecutor modelParseExecutor = new ThreadPoolExecutor(
-            resolveParseThreadCount(), resolveParseThreadCount(), 0L, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>(),
+            resolveParseThreadCount(), resolveParseThreadCount(), 0L, TimeUnit.MILLISECONDS, modelParseQueue,
             r -> {
                 Thread t = new Thread(r, "YSM-Model-Parse");
                 t.setDaemon(true);
@@ -80,7 +82,7 @@ public class ClientModelManager {
      * 组装阶段必须是单线程：{@link ModelAssemblyFactory} 持有静态 primaryAssembly，
      * 非 primary assembly 会按引用 alias 它的动画表，并发组装会互相覆盖。
      */
-    private static final ThreadPoolExecutor modelAssemblyExecutor = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>(),
+    private static final ThreadPoolExecutor modelAssemblyExecutor = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>(2),
             r -> {
                 Thread t = new Thread(r, "YSM-Model-Assembly");
                 t.setDaemon(true);
@@ -100,7 +102,7 @@ public class ClientModelManager {
         else if (maxHeapMb >= 12288) byHeap = 8;
         else if (maxHeapMb >= 8192) byHeap = 6;
         else if (maxHeapMb >= 4096) byHeap = 4;
-        else if (maxHeapMb >= 2048) byHeap = 3;
+        else if (maxHeapMb >= 3072) byHeap = 3;
         else if (maxHeapMb >= 1024) byHeap = 2;
         else byHeap = 1;
         return Math.max(1, Math.min(byHeap, Math.max(1, cpus - 1)));
@@ -117,7 +119,37 @@ public class ClientModelManager {
     private static volatile Map<String, ModelAssembly> modelAssemblyMap = Object2ReferenceMaps.emptyMap();
     private static volatile Map<String, ModelPackData> modelPackMap = new Object2ReferenceOpenHashMap<>();
 
-    private static final ConcurrentLinkedQueue<Pair<ModelAssembly, String>> pendingModelQueue = new ConcurrentLinkedQueue<>();
+    private record CacheIdentity(String folder, UUID hash) {}
+    private record PendingModel(ModelAssembly assembly, String id, CacheIdentity identity, long generation, boolean warm) {}
+
+    // Published and pruned on the render thread with modelAssemblyMap.
+    private static final Map<String, CacheIdentity> residentIdentities = new HashMap<>();
+    private static final Map<String, WarmTask> warmTasks = new ConcurrentHashMap<>();
+    private static int warmRemaining;
+    private static long warmStarted;
+
+    private static final class WarmTask implements Runnable {
+        private final Runnable work;
+        private boolean promoted;
+
+        WarmTask(Runnable work) {
+            this.work = work;
+        }
+
+        synchronized void promote() {
+            if (!promoted && modelParseQueue.remove(this)) {
+                promoted = true;
+                modelParseQueue.addFirst(this);
+            }
+        }
+
+        @Override
+        public void run() {
+            work.run();
+        }
+    }
+    private static volatile long syncGeneration;
+    private static final ConcurrentLinkedQueue<PendingModel> pendingModelQueue = new ConcurrentLinkedQueue<>();
     private static final WeakHashMap<IGuiWidget, Object> guiWidgets = new WeakHashMap<>();
     private static final SyncStatus syncState = new SyncStatus();
     private static boolean isOysmServer = false;
@@ -230,6 +262,7 @@ public class ClientModelManager {
     }
 
     private static void handlePacket01(byte[] decryptedBuffer) throws Exception {
+        invalidateModelTasks();
         key1 = new byte[56];
         System.arraycopy(decryptedBuffer, decryptedBuffer.length - 56, key1, 0, 56);
         syncStep = 2;
@@ -273,17 +306,21 @@ public class ClientModelManager {
         File cacheDir = ServerModelManager.CACHE_CLIENT.resolve(currentCacheFolderName).toFile();
         if (!cacheDir.exists()) cacheDir.mkdirs();
 
+        long cacheCheckStart = System.nanoTime();
         Map<UUID, File> localCacheMap = YSMClientCache.buildCacheIndex(cacheDir, clientKey);
+        YSMClientCache.FileVerifier cacheVerifier = new YSMClientCache.FileVerifier();
         List<ModelHash> modelsToRequest = new ArrayList<>();
 
         int unkSize = buf.readVarInt();
-        onSyncProgress(unkSize);
 
-        Set<String> validServerModelIds = new HashSet<>();
+
+        long generation = syncGeneration;
+        byte[] cacheKey = clientKey;
+        Set<String> reusableModelIds = new HashSet<>();
         List<String> previousModelIds = new ArrayList<>();
         List<String> updatedModelIds = new ArrayList<>();
         List<Boolean> isModelReadyList = new ArrayList<>();
-        List<Runnable> cachedParseTasks = new ArrayList<>();
+        Map<String, WarmTask> cachedParseTasks = new LinkedHashMap<>();
 
         for (int i = 0; i < unkSize; i++) {
             long hash1 = buf.readVarLong();
@@ -299,45 +336,45 @@ public class ClientModelManager {
 
             ServerModelContext ctx = new ServerModelContext(hash1, hash2, modelId, isAuth, isCustomSkinModel, version);
             serverModels.put(ctx.uuid, ctx);
-            validServerModelIds.add(modelId);
+            CacheIdentity identity = new CacheIdentity(currentCacheFolderName, ctx.uuid);
 
             File cachedFile = localCacheMap.get(ctx.uuid);
-            boolean isFileValid = YSMClientCache.verifyFileContent(cachedFile, hash1, hash2);
+            boolean isFileValid = cacheVerifier.verify(cachedFile, hash1, hash2);
 
-            boolean alreadyInMemory = modelAssemblyMap != null && modelAssemblyMap.containsKey(modelId);
+            boolean alreadyInMemory = modelAssemblyMap.containsKey(modelId)
+                    && identity.equals(residentIdentities.get(modelId));
 
             if (isFileValid) {
-                YesSteveModel.LOGGER.info("[YSM] Cache HIT & Validated: " + ctx.uuid);
+                YesSteveModel.LOGGER.debug("[YSM] Cache HIT & Validated: {}", ctx.uuid);
                 if (alreadyInMemory) {
+                    reusableModelIds.add(modelId);
                     previousModelIds.add(modelId);
                     updatedModelIds.add(modelId);
                     isModelReadyList.add(isAuth);
                 } else {
-                    // 命中缓存：解析是异步的，必须计入 pendingModelsCount，
-                    // 否则「全部命中缓存」的批次会在这些模型组装完成前就宣告同步结束。
-                    // 但要等计数设好再提交，否则先完成的任务会把计数减成负数。
                     File fileToParse = cachedFile;
-                    cachedParseTasks.add(() -> {
-                        byte[] keySnapshot = clientKey;
+                    cachedParseTasks.put(modelId, new WarmTask(() -> {
+                        if (generation != syncGeneration) return;
                         try {
-                            if (keySnapshot == null) {
-                                onModelAssembled();
-                                return;
-                            }
                             byte[] fileBytes = Files.readAllBytes(fileToParse.toPath());
-                            byte[] decompressed = YsmCrypt.read(fileBytes, keySnapshot);
-                            parseAndLoadModel(decompressed, modelId, isAuth, ClientModelManager::onModelAssembled);
+                            var decompressed = YsmCrypt.readDisposableCache(fileBytes, cacheKey, cacheDecodeScratch.get());
+                            parseAndLoadModel(decompressed.bytes(), decompressed.length(), modelId, isAuth,
+                                    fileToParse, identity, generation, true);
                         } catch (Exception e) {
                             YesSteveModel.LOGGER.error("[YSM] Failed to parse and load cached model: " + modelId, e);
-                            onModelAssembled();
+                            onModelAssembled(generation, modelId, true);
                         }
-                    });
+                    }));
                 }
             } else {
                 YesSteveModel.LOGGER.info("[YSM] Cache MISS or Invalid: " + ctx.uuid + " -> Requesting...");
                 modelsToRequest.add(mHash);
             }
         }
+
+        YesSteveModel.LOGGER.info("[YSM] Verified model cache in {} ms ({} hits, {} misses)",
+                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - cacheCheckStart),
+                unkSize - modelsToRequest.size(), modelsToRequest.size());
 
         int unkSize2 = buf.readVarInt();
         List<ModelPackData> parsedPacks = new ArrayList<>();
@@ -380,18 +417,14 @@ public class ClientModelManager {
             parsedPacks.add(new ModelPackData(folderPath, folderName, folderDesc, iconTexture, languageData));
         }
 
-        if (!parsedPacks.isEmpty()) {
-            onModelPacksReceived(parsedPacks.toArray(new ModelPackData[0]));
-        }
+        onModelPacksReceived(parsedPacks.toArray(new ModelPackData[0]));
 
         List<String> modelsToRemove = new ArrayList<>();
         if (modelAssemblyMap != null) {
             for (String loadedId : modelAssemblyMap.keySet()) {
                 if ("default".equals(loadedId)) continue;
 
-                if (!validServerModelIds.contains(loadedId)) {
-                    modelsToRemove.add(loadedId);
-                } else if (modelsToRequest.stream().anyMatch(h -> serverModels.containsKey(new UUID(h.hash1, h.hash2)) && serverModels.get(new UUID(h.hash1, h.hash2)).modelId.equals(loadedId))) {
+                if (!reusableModelIds.contains(loadedId)) {
                     modelsToRemove.add(loadedId);
                 }
             }
@@ -413,10 +446,13 @@ public class ClientModelManager {
         }
 
         syncStep = 3;
-        boolean nothingPending = modelsToRequest.isEmpty() && cachedParseTasks.isEmpty();
-        pendingModelsCount.set(modelsToRequest.size() + cachedParseTasks.size());
-        cachedParseTasks.forEach(ClientModelManager::submitParse);
-        cachedParseTasks.clear();
+        pendingModelsCount.set(modelsToRequest.size());
+        if (!modelsToRequest.isEmpty()) {
+            onSyncProgress(modelsToRequest.size());
+        }
+        warmStarted = System.nanoTime();
+        warmRemaining = cachedParseTasks.size();
+        warmTasks.putAll(cachedParseTasks);
 
         int garbageLen = 16 + SECURE_RANDOM.nextInt(48);
         byte[] garbage = new byte[garbageLen];
@@ -436,13 +472,10 @@ public class ClientModelManager {
             sendModelFile(ByteBuffer.wrap(result.data()));
         }
 
-        // 用提交前的快照判定：缓存解析任务是异步的，可能已经先把计数减到 0 并自己触发了 onSyncComplete。
-        if (nothingPending) {
-            modelAssemblyExecutor.execute(() -> {
-                YesSteveModel.LOGGER.info("[YSM] All models loaded from local cache. Handshake complete!");
-                onSyncComplete();
-            });
+        if (modelsToRequest.isEmpty()) {
+            onSyncComplete();
         }
+        cachedParseTasks.values().forEach(ClientModelManager::submitParse);
     }
 
     private static void handlePacket05(YSMByteBuf buf) throws Exception {
@@ -477,15 +510,19 @@ public class ClientModelManager {
         if (ctx.bytesReceived >= totalSize) {
             byte[] fileBuffer = ctx.fileBuffer;
 
-            submitParse(() -> {
-                byte[] serverKeySnapshot = serverKey;
-                byte[] clientKeySnapshot = clientKey;
+            long generation = syncGeneration;
+            byte[] serverKeySnapshot = serverKey;
+            byte[] clientKeySnapshot = clientKey;
+            String folder = currentCacheFolderName != null ? currentCacheFolderName : "default_cache";
+            CacheIdentity identity = new CacheIdentity(folder, ctx.uuid);
+            modelParseExecutor.prestartAllCoreThreads();
+            modelParseQueue.addFirst(() -> {
+                if (generation != syncGeneration) return;
                 if (serverKeySnapshot == null || clientKeySnapshot == null) {
-                    onModelAssembled();
+                    onModelAssembled(generation, ctx.modelId, false);
                     return;
                 }
                 try {
-                    String folder = currentCacheFolderName != null ? currentCacheFolderName : "default_cache";
                     File cacheDir = ServerModelManager.CACHE_CLIENT.resolve(folder).toFile();
                     if (!cacheDir.exists()) cacheDir.mkdirs();
 
@@ -502,10 +539,11 @@ public class ClientModelManager {
 
                     YesSteveModel.LOGGER.info("[YSM] Downloaded & Cached: " + outFile.getAbsolutePath());
 
-                    parseAndLoadModel(transcoded.decompressedModel(), ctx.modelId, ctx.isAuth, ClientModelManager::onModelAssembled);
+                    byte[] decompressed = transcoded.decompressedModel();
+                    parseAndLoadModel(decompressed, decompressed.length, ctx.modelId, ctx.isAuth, outFile, identity, generation, false);
                 } catch (Exception e) {
                     YesSteveModel.LOGGER.error("[YSM] Failed to save/parse downloaded model: " + ctx.modelId, e);
-                    onModelAssembled();
+                    onModelAssembled(generation, ctx.modelId, false);
                 }
             });
         }
@@ -517,8 +555,8 @@ public class ClientModelManager {
      * 失败返回 null，由调用方决定日志与计数。
      */
     @Nullable
-    private static ClientModelInfo parseModel(byte[] decompressed, String modelId) {
-        try (YSMBinaryDeserializer deserializer = new YSMBinaryDeserializer(decompressed, 32)) {
+    private static ClientModelInfo parseModel(byte[] decompressed, int length, String modelId, File cacheFile) {
+        try (YSMBinaryDeserializer deserializer = new YSMBinaryDeserializer(decompressed, length, 32, true)) {
             RawYsmModel rawModel = deserializer.deserializeKeepOpen();
             YSMByteBuf reader = deserializer.getReader();
 
@@ -537,7 +575,8 @@ public class ClientModelManager {
                 rawModel.footer.unkInt2 = reader.readVarInt();
             }
 
-            return YSMClientMapper.buildParsedBundle(rawModel, modelId);
+            return YSMClientMapper.buildParsedBundle(rawModel, modelId,
+                    cacheFile.toPath().resolveSibling(cacheFile.getName() + ".alpha-v1"));
         } catch (Exception e) {
             YesSteveModel.LOGGER.error("[YSM] Failed to parse model: " + modelId, e);
             return null;
@@ -547,36 +586,56 @@ public class ClientModelManager {
     /**
      * 解析（并行）→ 组装（串行），两段分开提交，保证 buildAssembly 不会并发。
      *
-     * @param onAssembled 在组装线程上、组装完成后执行（用来推进下载计数与同步完成判定）
+     * 组装完成后回到客户端线程推进同步计数。
      */
-    private static void parseAndLoadModel(byte[] decompressed, String modelId, boolean isAuth, @Nullable Runnable onAssembled) {
-        ClientModelInfo parsed = parseModel(decompressed, modelId);
+    private static void parseAndLoadModel(byte[] decompressed, int length, String modelId, boolean isAuth,
+                                          File cacheFile, CacheIdentity identity, long generation, boolean warm) {
+        if (generation != syncGeneration) return;
+        ClientModelInfo parsed = parseModel(decompressed, length, modelId, cacheFile);
         if (parsed == null) {
-            if (onAssembled != null) onAssembled.run();
+            onModelAssembled(generation, modelId, warm);
             return;
         }
-        modelAssemblyExecutor.execute(() -> {
+        Runnable assemble = () -> {
             try {
-                onModelDataReceived(parsed, modelId, false, isAuth);
+                if (generation != syncGeneration) return;
+                runPendingModelCallback();
+                processModelData(parsed, modelId, false, isAuth, identity, generation, warm);
             } catch (Exception e) {
                 YesSteveModel.LOGGER.error("[YSM] Failed to assemble model: " + modelId, e);
             } finally {
-                if (onAssembled != null) onAssembled.run();
+                onModelAssembled(generation, modelId, warm);
             }
-        });
+        };
+        // Only parser workers wait here. Never block the render thread on assembly.
+        modelAssemblyExecutor.prestartCoreThread();
+        try {
+            modelAssemblyExecutor.getQueue().put(assemble);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            onModelAssembled(generation, modelId, warm);
+        }
     }
 
     private static void submitParse(Runnable task) {
         modelParseExecutor.execute(task);
     }
 
-    private static void onModelAssembled() {
-        // 只有「恰好归零」才算本轮全部完成。用 <=0 会在 resetClientState 清零旧计数后，
-        // 被上一轮仍在跑的任务减成负数，从而误触发一次 onSyncComplete。
-        if (pendingModelsCount.decrementAndGet() == 0) {
-            YesSteveModel.LOGGER.info("[YSM] All missing models downloaded and loaded successfully!");
-            onSyncComplete();
-        }
+    private static void onModelAssembled(long generation, String modelId, boolean warm) {
+        Minecraft.getInstance().execute(() -> {
+            if (generation != syncGeneration) return;
+            if (warm) {
+                warmTasks.remove(modelId);
+                if (--warmRemaining == 0) {
+                    YesSteveModel.LOGGER.info("[YSM] Cached model catalog rebuilt in {} ms",
+                            TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - warmStarted));
+                }
+                return;
+            }
+            if (pendingModelsCount.decrementAndGet() == 0) {
+                onSyncComplete();
+            }
+        });
     }
 
     private static OrderedStringMap<String, OuterFileTexture> toOrderedTextureMap(Map<String, OuterFileTexture> textures) {
@@ -589,15 +648,22 @@ public class ClientModelManager {
         );
     }
 
+    private static void invalidateModelTasks() {
+        syncGeneration++;
+        warmTasks.clear();
+        warmRemaining = 0;
+        modelParseQueue.clear();
+        modelAssemblyExecutor.getQueue().clear();
+        pendingModelQueue.clear();
+    }
+
     private static void resetClientState() {
+        invalidateModelTasks();
         syncStep = 1;
         key1 = null;
         lastKey = null;
         serverKey = null;
         clientKey = null;
-
-        modelParseExecutor.getQueue().clear();
-        modelAssemblyExecutor.getQueue().clear();
 
         currentCacheFolderName = null;
         pendingModelsCount.set(0);
@@ -621,7 +687,6 @@ public class ClientModelManager {
         localModelContext = null;
         defaultTexture = null;
         pendingModelCallback = null;
-        pendingModelQueue.clear();
         loadDefaultModel();
 
         forEachGuiWidget(l -> {
@@ -647,7 +712,12 @@ public class ClientModelManager {
     }
 
     public static Optional<ModelAssembly> getModelContext(String str) {
-        return Optional.ofNullable(modelAssemblyMap.get(str));
+        ModelAssembly assembly = modelAssemblyMap.get(str);
+        if (assembly == null && str != null) {
+            WarmTask task = warmTasks.get(str);
+            if (task != null) task.promote();
+        }
+        return Optional.ofNullable(assembly);
     }
 
     public static ModelAssembly getLocalModelContext() {
@@ -809,6 +879,7 @@ public class ClientModelManager {
             if (removedModelIds != null) {
                 ArrayList<ModelAssembly> removed = new ArrayList<>(removedModelIds.length);
                 for (String str : removedModelIds) {
+                    residentIdentities.remove(str);
                     ModelAssembly assembly = map.remove(str);
                     if (assembly != null) {
                         removed.add(assembly);
@@ -878,10 +949,15 @@ public class ClientModelManager {
     }
 
     public static void processModelData(@Nullable ClientModelInfo parsedBundle, String modelId, boolean isPrimary, boolean isAuth) {
+        processModelData(parsedBundle, modelId, isPrimary, isAuth, null, syncGeneration, false);
+    }
+
+    private static void processModelData(@Nullable ClientModelInfo parsedBundle, String modelId, boolean isPrimary,
+                                         boolean isAuth, @Nullable CacheIdentity identity, long generation, boolean warm) {
         if (parsedBundle != null) {
             try {
                 ModelAssembly runtimeModel = ModelAssemblyFactory.buildAssembly(parsedBundle, isPrimary, isAuth);
-                pendingModelQueue.add(Pair.of(runtimeModel, modelId));
+                pendingModelQueue.add(new PendingModel(runtimeModel, modelId, identity, generation, warm));
                 if (isPrimary) {
                     localModelContext = runtimeModel;
 
@@ -901,7 +977,7 @@ public class ClientModelManager {
             }
         }
         Minecraft.getInstance().execute(() -> {
-            if (syncState.currentState == SyncState.SYNCING) {
+            if (!warm && generation == syncGeneration && syncState.currentState == SyncState.SYNCING) {
                 syncState.syncedModels++;
                 int loaded = syncState.syncedModels;
                 if (loaded == syncState.totalModels) {
@@ -915,6 +991,7 @@ public class ClientModelManager {
     }
 
     private static void onSyncComplete() {
+        YesSteveModel.LOGGER.info("[YSM] Model network sync complete");
         syncStep = 1;
         serverModels.clear();
         cachedModelHashes.clear();
@@ -954,9 +1031,15 @@ public class ClientModelManager {
 
         Object2ReferenceOpenHashMap<String, ModelAssembly> object2ReferenceOpenHashMap = new Object2ReferenceOpenHashMap<>(modelAssemblyMap);
         while (true) {
-            Pair<ModelAssembly, String> pairPoll = pendingModelQueue.poll();
-            if (pairPoll != null) {
-                object2ReferenceOpenHashMap.put(pairPoll.getRight(), pairPoll.getLeft());
+            PendingModel pending = pendingModelQueue.poll();
+            if (pending != null) {
+                if (pending.generation() != syncGeneration) continue;
+                object2ReferenceOpenHashMap.put(pending.id(), pending.assembly());
+                if (pending.identity() != null) {
+                    residentIdentities.put(pending.id(), pending.identity());
+                } else {
+                    residentIdentities.remove(pending.id());
+                }
             } else {
                 modelAssemblyMap = object2ReferenceOpenHashMap;
                 forEachGuiWidget(guiWidget -> guiWidget.onModelsUpdated(object2ReferenceOpenHashMap));
@@ -966,7 +1049,11 @@ public class ClientModelManager {
     }
 
     public static int getPendingModelCount() {
-        return pendingModelQueue.size();
+        int count = 0;
+        for (PendingModel pending : pendingModelQueue) {
+            if (!pending.warm() && pending.generation() == syncGeneration) count++;
+        }
+        return count;
     }
 
     public static class SyncStatus {

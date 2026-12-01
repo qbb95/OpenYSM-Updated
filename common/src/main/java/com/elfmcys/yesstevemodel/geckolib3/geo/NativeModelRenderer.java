@@ -38,7 +38,7 @@ public class NativeModelRenderer {
      * 这种场景下渲染是延迟发生的，GPU / 帧缓冲直写既画不到捕获目标上，也没有意义。
      */
     public static void renderVertices(VertexConsumer buffer, PoseStack.Pose pose, GeoModel model, float[] boneParams, float[] stateBuffer, int textureIndex, int renderPartMask, int packedLight, int packedOverlay, float red, float green, float blue, float alpha) {
-        renderModel(buffer, pose, projectionModelViewMatrix, OptiFineDetector.isOptifinePresent(), model, boneParams, stateBuffer, textureIndex, renderPartMask, packedLight, packedOverlay, red, green, blue, alpha, true);
+        renderModel(buffer, pose, projectionModelViewMatrix, OptiFineDetector.isOptifinePresent(), model, boneParams, stateBuffer, textureIndex, renderPartMask, packedLight, packedOverlay, red, green, blue, alpha, true, false);
     }
 
     public static void renderMesh(VertexConsumer buffer, PoseStack.Pose pose, GeoModel model, float[] boneParams, float[] stateBuffer, int textureIndex, int renderPartMask, int packedLight, int packedOverlay, float red, float green, float blue, float alpha, Identifier textureLocation) {
@@ -115,12 +115,27 @@ public class NativeModelRenderer {
             float r, float g, float b, float a,
             boolean isPreview) {
 
+        renderModel(vertexConsumer, pose, projectionModelViewMatrix, isCompatMode, mesh, boneParams,
+                stateBuffer, textureIndex, renderPartMask, packedLight, packedOverlay, r, g, b, a,
+                isPreview, true);
+    }
+
+    private static void renderModel(VertexConsumer vertexConsumer, PoseStack.Pose pose,
+            Matrix4f projectionModelViewMatrix, boolean isCompatMode, GeoModel mesh,
+            float[] boneParams, float[] stateBuffer, int textureIndex, int renderPartMask,
+            int packedLight, int packedOverlay, float r, float g, float b, float a,
+            boolean isPreview, boolean cullFaces) {
         if (mesh.bakedBones == null || mesh.bakedBones.isEmpty()) return;
 
         // TODO: 修復GC壓力
         Matrix4f rootPoseMat = pose.pose();
         Matrix3f rootNormalMC = pose.normal();
-        Matrix4f projMat = net.minecraft.client.Minecraft.getInstance().gameRenderer.getProjectionMatrix(net.minecraft.client.Minecraft.getInstance().options.fov().get());
+        // GUI 的正交投影 Y 向下；正比例缩放和平移不改变绕序。
+        // 外部几何捕获保留全部面，不能按当前主视角删掉绑定计算所需的顶点。
+        Matrix4f projMat = RenderSystem.getProjectionType() == com.mojang.blaze3d.ProjectionType.ORTHOGRAPHIC
+                ? new Matrix4f().scaling(1.0f, -1.0f, -1.0f)
+                : net.minecraft.client.Minecraft.getInstance().gameRenderer.getProjectionMatrix(net.minecraft.client.Minecraft.getInstance().options.fov().get());
+        projMat.mul(RenderSystem.getModelViewMatrix());
 
         Matrix4f identityMat = new Matrix4f();
         Matrix4f globalBoneMat = new Matrix4f();
@@ -131,6 +146,7 @@ public class NativeModelRenderer {
         Vector4f p1 = new Vector4f();
         Vector4f p2 = new Vector4f();
         Vector4f p3 = new Vector4f();
+        Vector4f p4 = new Vector4f();
         Vector4f tempPos = new Vector4f();
         Vector3f tempNorm = new Vector3f();
         Matrix4f[] boneLocalTransforms = new Matrix4f[mesh.bakedBones.size()];
@@ -162,12 +178,24 @@ public class NativeModelRenderer {
 
             for (GeoModel.BakedCube cube : bone.cubes) {
                 for (GeoModel.BakedQuad quad : cube.quads) {
-                    tempNorm.set(quad.normal).mul(globalNormalMat).normalize();
+                    if (cullFaces && cube.cullable) {
+                        p1.set(quad.x(0), quad.y(0), quad.z(0), 1.0f).mul(projBoneMat);
+                        p2.set(quad.x(1), quad.y(1), quad.z(1), 1.0f).mul(projBoneMat);
+                        p3.set(quad.x(2), quad.y(2), quad.z(2), 1.0f).mul(projBoneMat);
+                        p4.set(quad.x(3), quad.y(3), quad.z(3), 1.0f).mul(projBoneMat);
+                        // 跨眼平面的面保守保留；首三点退化时仍检查另一半三角形。
+                        if (p1.w > 0 && p2.w > 0 && p3.w > 0 && p4.w > 0) {
+                            float area1 = signedArea(p1, p2, p3);
+                            float area2 = signedArea(p1, p3, p4);
+                            if (area1 <= 0 && area2 <= 0 && (area1 < 0 || area2 < 0)) continue;
+                        }
+                    }
+                    tempNorm.set(quad.normalX(), quad.normalY(), quad.normalZ()).mul(globalNormalMat).normalize();
                     for (int v = 0; v < 4; v++) {
-                        tempPos.set(quad.positions[v].x(), quad.positions[v].y(), quad.positions[v].z(), 1.0f).mul(globalBoneMat);
+                        tempPos.set(quad.x(v), quad.y(v), quad.z(v), 1.0f).mul(globalBoneMat);
                         vertexConsumer.addVertex(tempPos.x(), tempPos.y(), tempPos.z())
                                 .setColor(r, g, b, a)
-                                .setUv(quad.uvs[v].x(), quad.uvs[v].y())
+                                .setUv(quad.u(v), quad.v(v))
                                 .setOverlay(packedOverlay)
                                 .setLight(currentPackedLight)
                                 .setNormal(tempNorm.x(), tempNorm.y(), tempNorm.z());
@@ -175,6 +203,11 @@ public class NativeModelRenderer {
                 }
             }
         }
+    }
+
+    private static float signedArea(Vector4f a, Vector4f b, Vector4f c) {
+        return (b.x / b.w - a.x / a.w) * (c.y / c.w - a.y / a.w)
+                - (b.y / b.w - a.y / a.w) * (c.x / c.w - a.x / a.w);
     }
 
     private static Matrix4f calculateBoneMatrix(int idx, java.util.List<GeoModel.BakedBone> bones, float[] boneParams, Matrix4f[] cache, boolean[] visibleCache, Matrix4f rootPose, float[] stateBuffer) {
@@ -278,7 +311,11 @@ public class NativeModelRenderer {
             int textureIndex, int renderPartMask, int packedLight, int packedOverlay,
             float r, float g, float b, float a, boolean isPreview) {
 
-        if (mesh.nativeModelHandle == 0) return;
+        if (mesh.nativeModelHandle == 0) {
+            if (!NativeLibLoader.isLoaded()) return;
+            mesh.buildNativeCache();
+            if (mesh.nativeModelHandle == 0) return;
+        }
 
         pose.pose().get(matrixTransferArray, 0);
         pose.normal().get(matrixTransferArray, 16);

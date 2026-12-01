@@ -47,12 +47,34 @@ public final class ZstdUtil {
     }
 
     public static byte[] decompress(byte[] input, int offset, int length) {
+        return decompress(input, offset, length, null).bytes();
+    }
+
+    public record Decoded(byte[] bytes, int length) {}
+
+    /** One scratch instance per parser thread. Consume each result before decoding again. */
+    public static final class Scratch {
+        private static final int MAX_RETAINED = 8 * 1024 * 1024;
+        private byte[] buffer = new byte[0];
+
+        private byte[] output(int size) {
+            if (size > MAX_RETAINED) return new byte[size];
+            if (buffer.length < size) {
+                buffer = new byte[Math.max(size, Math.min(MAX_RETAINED, buffer.length * 2))];
+            }
+            return buffer;
+        }
+    }
+
+    public static Decoded decompress(byte[] input, int offset, int length, Scratch scratch) {
         ZstdDecompressor decompressor = new ZstdDecompressor();
         long size = decompressor.getDecompressedSize(input, offset, length);
         if (size >= 0) {
-            byte[] output = new byte[(int) size];
-            decompressor.decompress(input, offset, length, output, 0, output.length);
-            return output;
+            int expected = Math.toIntExact(size);
+            byte[] output = scratch == null ? new byte[expected] : scratch.output(expected);
+            int actual = decompressor.decompress(input, offset, length, output, 0, expected);
+            if (actual != expected) throw new MalformedInputException(offset, "Unexpected decompressed size");
+            return new Decoded(output, actual);
         }
         try (ZstdInputStream in = new ZstdInputStream(new ByteArrayInputStream(input, offset, length))) {
             TrimmableByteArrayOutputStream baos = new TrimmableByteArrayOutputStream(Math.max(64 * 1024, length * 2));
@@ -61,7 +83,8 @@ public final class ZstdUtil {
             while ((read = in.read(buf)) != -1) {
                 baos.write(buf, 0, read);
             }
-            return baos.toTrimmedArray();
+            byte[] output = baos.toTrimmedArray();
+            return new Decoded(output, output.length);
         } catch (IOException e) {
             throw new MalformedInputException(0, e.getMessage());
         }

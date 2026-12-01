@@ -51,6 +51,17 @@ public class Animation {
                      EventKeyFrame<String>[] soundKeyFrames,
                      ParticleEventKeyFrame[] particleKeyFrames,
                      EventKeyFrame<IValue[]>[] customInstructionKeyframes) {
+        this(animationName, animationLength, loop, unKnowData1, unKnowData2, blendWeight, overridePrevAnim,
+                ReferenceArrayList.wrap(boneAnimations), soundKeyFrames, particleKeyFrames, customInstructionKeyframes);
+    }
+
+    public Animation(String animationName, double animationLength, ILoopType loop,
+                     @Nullable IValue unKnowData1, @Nullable IValue unKnowData2,
+                     @Nullable IValue blendWeight, @Nullable Boolean overridePrevAnim,
+                     List<BoneAnimation> boneAnimations,
+                     EventKeyFrame<String>[] soundKeyFrames,
+                     ParticleEventKeyFrame[] particleKeyFrames,
+                     EventKeyFrame<IValue[]>[] customInstructionKeyframes) {
         this.animationName = animationName;
         this.animationLength = (float) animationLength;
         this.loop = loop;
@@ -58,7 +69,7 @@ public class Animation {
         this.unKnowData2 = unKnowData2;
         this.blendWeight = blendWeight;
         this.override = overridePrevAnim;
-        this.boneAnimations = ReferenceArrayList.wrap(boneAnimations);
+        this.boneAnimations = boneAnimations;
         this.soundKeyFrames = ReferenceArrayList.wrap(soundKeyFrames);
         this.particleKeyFrames = ReferenceArrayList.wrap(particleKeyFrames);
         this.customInstructionKeyframes = ReferenceArrayList.wrap(customInstructionKeyframes);

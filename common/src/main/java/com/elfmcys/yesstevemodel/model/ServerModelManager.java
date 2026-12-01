@@ -458,9 +458,11 @@ public final class ServerModelManager {
             scanDirectoryPacks(CUSTOM);
             scanDirectoryPacks(AUTH);
 
-            scanDirectoryModels(BUILT, CACHE_SERVER, loadedModels, authIds, validCacheFiles, false);
-            scanDirectoryModels(CUSTOM, CACHE_SERVER, loadedModels, authIds, validCacheFiles, false);
-            scanDirectoryModels(AUTH, CACHE_SERVER, loadedModels, authIds, validCacheFiles, true);
+            ServerModelFileIndex sourceIndex = new ServerModelFileIndex();
+            scanDirectoryModels(BUILT, CACHE_SERVER, loadedModels, authIds, validCacheFiles, false, sourceIndex);
+            scanDirectoryModels(CUSTOM, CACHE_SERVER, loadedModels, authIds, validCacheFiles, false, sourceIndex);
+            scanDirectoryModels(AUTH, CACHE_SERVER, loadedModels, authIds, validCacheFiles, true, sourceIndex);
+            sourceIndex.save();
             try (Stream<Path> stream = Files.list(CACHE_SERVER)) {
                 stream.forEach(file -> {
                     if (!validCacheFiles.contains(file.getFileName().toString())) {
@@ -480,7 +482,7 @@ public final class ServerModelManager {
         }
     }
 
-    private static void scanDirectoryModels(Path baseDir, Path cacheDir, Map<String, ServerModelData> loaded, Set<String> authIds, Set<String> validCaches, boolean isAuth) {
+    private static void scanDirectoryModels(Path baseDir, Path cacheDir, Map<String, ServerModelData> loaded, Set<String> authIds, Set<String> validCaches, boolean isAuth, ServerModelFileIndex sourceIndex) {
         if (baseDir == null || !Files.isDirectory(baseDir)) return;
 
         try {
@@ -504,7 +506,7 @@ public final class ServerModelManager {
 
                             if (rawModel != null) {
                                 try {
-                                    ServerModelData data = processAndCacheModel(modelId, rawModel, cacheDir, isAuth, validCaches);
+                                    ServerModelData data = processAndCacheModel(modelId, rawModel, cacheDir, isAuth, validCaches, buildIndexEntry(rawModel, ""));
                                     rawModel = null;
                                     if (data != null) {
                                         loaded.put(modelId, data);
@@ -531,6 +533,28 @@ public final class ServerModelManager {
                     try {
                         String modelId = baseDir.relativize(file).toString().replace('\\', '/');
                         byte[] raw = Files.readAllBytes(file);
+                        String source = FOLDER.relativize(file).toString().replace('\\', '/');
+                        String fingerprint = java.util.HexFormat.of().formatHex(
+                                java.security.MessageDigest.getInstance("SHA-256").digest(raw));
+                        ServerModelFileIndex.Entry cached = sourceIndex.find(source, fingerprint);
+                        boolean customSkin = isCustomSkinModel(modelId);
+                        if (cached != null) {
+                            try {
+                                long[] hashes = YsmCrypt.calculateModelHashes(cached.modelHash(), serverKey);
+                                String name = String.format("%016x%016x", hashes[0], hashes[1]);
+                                byte[] data = Files.readAllBytes(cacheDir.resolve(name));
+                                if (YsmCrypt.verifyServerCache(data, hashes[0], hashes[1])) {
+                                    loaded.put(modelId, cached.toModel(modelId, isAuth, customSkin));
+                                    if (isAuth) authIds.add(modelId);
+                                    validCaches.add(name);
+                                    sourceIndex.retain(source, cached, true);
+                                    return FileVisitResult.CONTINUE;
+                                }
+                            } catch (IOException | RuntimeException e) {
+                                YesSteveModel.LOGGER.debug("[YSM] Rebuilding source model index entry for {}", modelId, e);
+                            }
+                        }
+
                         int ysmCryptoVersion = YesModelUtils.getYsmCryptoVersion(raw);
 
                         RawYsmModel rawModel = null;
@@ -557,10 +581,12 @@ public final class ServerModelManager {
                         }
 
                         if (rawModel != null) {
-                            ServerModelData data = processAndCacheModel(modelId, rawModel, cacheDir, isAuth, validCaches);
+                            ServerModelFileIndex.Entry entry = buildIndexEntry(rawModel, fingerprint);
+                            ServerModelData data = processAndCacheModel(modelId, rawModel, cacheDir, isAuth, validCaches, entry);
                             if (data != null) {
                                 loaded.put(modelId, data);
                                 if (isAuth) authIds.add(modelId);
+                                sourceIndex.retain(source, entry, false);
                             }
                         }
                     } catch (Exception e) {
@@ -632,7 +658,7 @@ public final class ServerModelManager {
         return new int[]{width, height};
     }
 
-    private static ServerModelData processAndCacheModel(String modelId, RawYsmModel model, Path serverCacheDir, boolean isAuth, Set<String> validCacheFiles) {
+    private static ServerModelData processAndCacheModel(String modelId, RawYsmModel model, Path serverCacheDir, boolean isAuth, Set<String> validCacheFiles, ServerModelFileIndex.Entry entry) {
         String sha256 = model.properties.sha256;
         if (sha256 == null || sha256.isEmpty()) return null;
 
@@ -666,9 +692,7 @@ public final class ServerModelManager {
             }
             validCacheFiles.add(cacheFileName);
 
-            boolean isCustomSkinModel = "misc/2_steve".equals(modelId) || "misc/1_alex".equals(modelId); // 对没错就是写死的
-
-            return mapToDataClass(modelId, model, isAuth, isCustomSkinModel);
+            return entry.toModel(modelId, isAuth, isCustomSkinModel(modelId));
         } catch (Exception e) {
             YesSteveModel.LOGGER.error("Failed to process and cache model: " + modelId, e);
             return null;
@@ -676,7 +700,11 @@ public final class ServerModelManager {
     }
 
 
-    private static ServerModelData mapToDataClass(String modelId, RawYsmModel raw, boolean isAuth, boolean isCustomSkinModel) {
+    private static boolean isCustomSkinModel(String modelId) {
+        return "misc/2_steve".equals(modelId) || "misc/1_alex".equals(modelId);
+    }
+
+    private static ServerModelFileIndex.Entry buildIndexEntry(RawYsmModel raw, String fingerprint) {
         ServerModelInfo serverModelInfo = YSMClientMapper.buildModelInfo(raw);
         // Animations
         Map<String, String[]> animMap = new HashMap<>();
@@ -684,12 +712,12 @@ public final class ServerModelManager {
             animMap.put(e.getKey(), e.getValue().animations.keySet().toArray(new String[0]));
         }
         String[] texArr = raw.mainEntity.textures.keySet().toArray(new String[0]);
-        ServerAnimationInfo animInfo = new ServerAnimationInfo(animMap, texArr);
+
 
         // Sub Entities
-        Object[] projectiles = raw.projectiles.values().stream().map(v -> v.matchIds != null ? v.matchIds : new String[]{v.identifier}).toArray();
-        Object[] vehicles = raw.vehicles.values().stream().map(v -> v.matchIds != null ? v.matchIds : new String[]{v.identifier}).toArray();
-        return new ServerModelData(modelId, animInfo, projectiles, vehicles, serverModelInfo, isCustomSkinModel, isAuth);
+        String[][] projectiles = raw.projectiles.values().stream().map(v -> v.matchIds != null ? v.matchIds : new String[]{v.identifier}).toArray(String[][]::new);
+        String[][] vehicles = raw.vehicles.values().stream().map(v -> v.matchIds != null ? v.matchIds : new String[]{v.identifier}).toArray(String[][]::new);
+        return new ServerModelFileIndex.Entry(fingerprint, raw.properties.sha256, serverModelInfo, animMap, texArr, projectiles, vehicles);
     }
 
     public static void nativeSyncModels(UUID[] uuids, String[] playerNames, String[] modelIds, Object callback) {

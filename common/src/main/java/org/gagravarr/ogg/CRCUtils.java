@@ -15,7 +15,7 @@ package org.gagravarr.ogg;
 
 public class CRCUtils {
     protected static final int CRC_POLYNOMIAL = 0x04c11db7;
-    private static int[] CRC_TABLE = new int[256];
+    private static final int[][] CRC_TABLE = new int[4][256];
 
     static {
         int crc;
@@ -28,7 +28,13 @@ public class CRCUtils {
                     crc <<= 1;
                 }
             }
-            CRC_TABLE[i] = crc;
+            CRC_TABLE[0][i] = crc;
+        }
+        for (int position = 1; position < CRC_TABLE.length; position++) {
+            for (int i = 0; i < 256; i++) {
+                int prior = CRC_TABLE[position - 1][i];
+                CRC_TABLE[position][i] = (prior << 8) ^ CRC_TABLE[0][prior >>> 24];
+            }
         }
     }
 
@@ -37,12 +43,16 @@ public class CRCUtils {
     }
     public static int getCRC(byte[] data, int previous) {
         int crc = previous;
-        int a,b;
-
-        for(int i=0; i<data.length; i++) {
-            a = crc << 8;
-            b = CRC_TABLE[ ((crc>>>24) & 0xff) ^ (data[i] & 0xff) ];
-            crc = a ^ b;
+        int i = 0;
+        // Fold four big-endian bytes at once, preserving the Ogg polynomial and seed.
+        for (; i <= data.length - 4; i += 4) {
+            crc = CRC_TABLE[3][(crc >>> 24) ^ (data[i] & 0xff)]
+                    ^ CRC_TABLE[2][((crc >>> 16) & 0xff) ^ (data[i + 1] & 0xff)]
+                    ^ CRC_TABLE[1][((crc >>> 8) & 0xff) ^ (data[i + 2] & 0xff)]
+                    ^ CRC_TABLE[0][(crc & 0xff) ^ (data[i + 3] & 0xff)];
+        }
+        for (; i < data.length; i++) {
+            crc = (crc << 8) ^ CRC_TABLE[0][(crc >>> 24) ^ (data[i] & 0xff)];
         }
 
         return crc;

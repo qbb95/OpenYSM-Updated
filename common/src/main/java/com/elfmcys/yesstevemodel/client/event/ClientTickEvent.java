@@ -36,7 +36,10 @@ public final class ClientTickEvent {
         refreshRate = client.getWindow().getRefreshRate();
         LocalPlayer localPlayer = client.player;
         if (localPlayer != null) {
-            PlayerCapability.get(localPlayer).ifPresent(cap -> cap.tickAnimations());
+            PlayerCapability.get(localPlayer).ifPresent(cap -> {
+                cap.tickModel();
+                cap.tickAnimations();
+            });
         }
         ScrollDolly.tickEnd();
     }

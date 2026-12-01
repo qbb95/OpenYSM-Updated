@@ -6,6 +6,7 @@ import com.mojang.blaze3d.buffers.GpuBuffer;
 import com.mojang.blaze3d.opengl.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import org.lwjgl.opengl.*;
+import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -14,9 +15,14 @@ public final class GpuMeshBuilder {
     public static GpuMesh build(GeoModel model) {
         if (model.bakedBones == null || model.bakedBones.isEmpty()) return null;
         RenderSystem.assertOnRenderThread();
-        ByteBuffer modelBuf = serializeModel(model);
         int[] meta = new int[9];
-        long handle = GeoModel.nBuildGpuMesh(modelBuf, meta);
+        ByteBuffer modelBuf = model.serializeBakedMesh();
+        long handle;
+        try {
+            handle = GeoModel.nBuildGpuMesh(modelBuf, meta);
+        } finally {
+            MemoryUtil.memFree(modelBuf);
+        }
         if (handle == 0) {
             return null;
         }
@@ -67,49 +73,5 @@ public final class GpuMeshBuilder {
         GeoModel.nReleaseGpuMeshScratch(handle);
 
         return new GpuMesh(handle, vao, vbo, ibo, ssbo, vertexCount, indexCount, boneCount, meta[3], meta[4], meta[5], meta[6], meta[7], meta[8]);
-    }
-
-    private static ByteBuffer serializeModel(GeoModel model) {
-        int totalBones = model.bakedBones.size();
-        int totalCubes = 0;
-        int totalQuads = 0;
-        for (GeoModel.BakedBone bone : model.bakedBones) {
-            totalCubes += bone.cubes.size();
-            for (GeoModel.BakedCube cube : bone.cubes) {
-                totalQuads += cube.quads.size();
-            }
-        }
-        int sz = 4 + (totalBones * 25) + (totalCubes * 5) + (totalQuads * 92);
-        ByteBuffer buf = ByteBuffer.allocateDirect(sz).order(ByteOrder.nativeOrder());
-        buf.putInt(totalBones);
-        for (GeoModel.BakedBone bone : model.bakedBones) {
-            buf.putInt(bone.parentIdx);
-            buf.putInt(bone.partMask);
-            buf.put((byte) (bone.glow ? 1 : 0));
-            buf.putFloat(bone.pivotX);
-            buf.putFloat(bone.pivotY);
-            buf.putFloat(bone.pivotZ);
-            buf.putInt(bone.cubes.size());
-            for (GeoModel.BakedCube cube : bone.cubes) {
-                buf.put((byte) (cube.cullable ? 1 : 0));
-                buf.putInt(cube.quads.size());
-                for (GeoModel.BakedQuad quad : cube.quads) {
-                    for (int v = 0; v < 4; v++) {
-                        buf.putFloat(quad.positions[v].x());
-                        buf.putFloat(quad.positions[v].y());
-                        buf.putFloat(quad.positions[v].z());
-                    }
-                    for (int v = 0; v < 4; v++) {
-                        buf.putFloat(quad.uvs[v].x());
-                        buf.putFloat(quad.uvs[v].y());
-                    }
-                    buf.putFloat(quad.normal.x());
-                    buf.putFloat(quad.normal.y());
-                    buf.putFloat(quad.normal.z());
-                }
-            }
-        }
-        buf.position(0);
-        return buf;
     }
 }

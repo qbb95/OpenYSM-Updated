@@ -62,6 +62,9 @@ public class PlayerModelScreen extends Screen implements IGuiWidget {
     private final HashSet<String> hiddenModels;
 
     private final Map<String, ModelPackData> modelPackMap;
+    private Map<String, ModelPackData> packSnapshot;
+    private int catalogRefreshDelay;
+    private boolean catalogDirty;
 
     private Map<String, ModelAssembly> filteredModels;
 
@@ -103,7 +106,7 @@ public class PlayerModelScreen extends Screen implements IGuiWidget {
             this.hiddenModels.addAll(ServerConfig.CLIENT_NOT_DISPLAY_MODELS.get());
         }
         ClientModelManager.registerGuiWidget(this);
-        this.modelPackMap = new Object2ReferenceOpenHashMap<>(ClientModelManager.getModelPackMap());
+        this.modelPackMap = new Object2ReferenceOpenHashMap<>();
     }
 
     public ModelButton createModelButton(int x, int y, boolean isAuthLocked, PlayerPreviewEntity previewEntity, ModelAssembly modelAssembly) {
@@ -322,7 +325,13 @@ public class PlayerModelScreen extends Screen implements IGuiWidget {
     }
 
     public void init() {
+        boolean searchFocused = this.searchBox != null && this.searchBox.isFocused();
         clearWidgets();
+        this.catalogDirty = false;
+        this.catalogRefreshDelay = 5;
+        this.packSnapshot = ClientModelManager.getModelPackMap();
+        this.modelPackMap.clear();
+        this.modelPackMap.putAll(this.packSnapshot);
         refreshModelList();
         if (getCurrentPage() > this.maxPage) {
             resetCurrentPage();
@@ -330,17 +339,17 @@ public class PlayerModelScreen extends Screen implements IGuiWidget {
         this.guiLeft = (this.width - 420) / 2;
         this.guiTop = (this.height - 235) / 2;
         String value = StringPool.EMPTY;
-        boolean zIsFocused = false;
         if (this.searchBox != null) {
             value = this.searchBox.getValue();
-            zIsFocused = this.searchBox.isFocused();
         }
         this.searchBox = new EditBox(Minecraft.getInstance().font, this.guiLeft + 144, this.guiTop + 6, 140, 16, Component.literal("YSM Search Box"));
         this.searchBox.setValue(value);
         this.searchBox.setTextColor(0xFFF3F0E0);
-        this.searchBox.setFocused(zIsFocused);
         this.searchBox.moveCursorToEnd(false);
         addWidget(this.searchBox);
+        if (searchFocused) {
+            setFocused(this.searchBox);
+        }
         addRenderableWidget(new IconButton(this.guiLeft + 5, this.guiTop + 5, 20, 20, 80, 16, button -> {
             if (Minecraft.getInstance().player != null) {
                 PlayerCapability.get(Minecraft.getInstance().player).ifPresent(cap -> {
@@ -582,6 +591,12 @@ public class PlayerModelScreen extends Screen implements IGuiWidget {
 
     public void tick() {
         super.tick();
+        if (this.catalogRefreshDelay > 0) {
+            this.catalogRefreshDelay--;
+        }
+        if (this.catalogRefreshDelay == 0 && (this.catalogDirty || this.packSnapshot != ClientModelManager.getModelPackMap())) {
+            init();
+        }
     }
 
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
@@ -712,12 +727,12 @@ public class PlayerModelScreen extends Screen implements IGuiWidget {
 
     @Override
     public void onModelsLoaded(Map<String, ModelAssembly> map) {
-        init();
+        this.catalogDirty = true;
     }
 
     @Override
     public void onModelsUpdated(Map<String, ModelAssembly> map) {
-        init();
+        this.catalogDirty = true;
     }
 
     private Optional<ModelPackData> getPackData(String str) {

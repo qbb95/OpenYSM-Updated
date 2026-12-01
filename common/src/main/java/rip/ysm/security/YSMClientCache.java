@@ -1,13 +1,13 @@
 package rip.ysm.security;
 
-import rip.ysm.algorithms.CityHash;
 import rip.ysm.algorithms.MT19937;
 
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -40,25 +40,31 @@ public class YSMClientCache {
     }
 
     public static boolean verifyFileContent(File cacheFile, long hash1, long hash2) {
-        if (cacheFile == null || !cacheFile.exists() || cacheFile.length() <= 8) {
-            return false;
-        }
+        return new FileVerifier().verify(cacheFile, hash1, hash2);
+    }
 
-        try {
-            byte[] fileData = Files.readAllBytes(cacheFile.toPath());
-            int payloadLen = fileData.length - 8;
+    /** Reuses scratch space for one batch of sequential cache checks. */
+    public static final class FileVerifier {
+        private static final int MAX_REUSABLE_BYTES = 16 * 1024 * 1024;
+        private byte[] scratch = new byte[0];
 
-            long realHash = ByteBuffer.wrap(fileData, payloadLen, 8).order(ByteOrder.LITTLE_ENDIAN).getLong();
-
-            byte[] payload = Arrays.copyOfRange(fileData, 0, payloadLen);
-            CityHash ch = new CityHash();
-            long calculatedHash = ch.hash64WithSeed(payload, YsmCrypt.SEED_CACHE_VERIFICATION);
-
-            long verif = calculatedHash ^ hash1 ^ hash2;
-            return verif == realHash;
-        } catch (Exception e) {
-            e.printStackTrace();
-            return false;
+        public boolean verify(File cacheFile, long hash1, long hash2) {
+            if (cacheFile == null) return false;
+            try (FileInputStream input = new FileInputStream(cacheFile)) {
+                long size = input.getChannel().size();
+                if (size <= Long.BYTES) return false;
+                if (size > MAX_REUSABLE_BYTES) {
+                    return YsmCrypt.verifyServerCache(Files.readAllBytes(cacheFile.toPath()), hash1, hash2);
+                }
+                int length = (int) size;
+                if (scratch.length < length) {
+                    scratch = new byte[Math.min(MAX_REUSABLE_BYTES, Math.max(length, scratch.length * 2))];
+                }
+                return input.readNBytes(scratch, 0, length) == length && input.read() == -1
+                        && YsmCrypt.verifyServerCache(scratch, length, hash1, hash2);
+            } catch (IOException e) {
+                return false;
+            }
         }
     }
 

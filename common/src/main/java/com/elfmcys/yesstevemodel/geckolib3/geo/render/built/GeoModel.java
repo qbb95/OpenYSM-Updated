@@ -9,8 +9,7 @@ import it.unimi.dsi.fastutil.ints.IntLists;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectLists;
 import org.jetbrains.annotations.NotNull;
-import org.joml.Vector2f;
-import org.joml.Vector3f;
+import org.lwjgl.system.MemoryUtil;
 import rip.ysm.gpu.GpuRenderPath;
 
 import java.nio.ByteBuffer;
@@ -106,9 +105,29 @@ public class GeoModel {
     }
 
     public static class BakedQuad {
-        public Vector3f[] positions = new Vector3f[4];
-        public Vector2f[] uvs = new Vector2f[4];
-        public Vector3f normal;
+        private final float[] data = new float[23];
+
+        public BakedQuad(float[][] positions, float[] u, float[] v, float[] normal) {
+            for (int i = 0; i < 4; i++) {
+                System.arraycopy(positions[i], 0, data, i * 3, 3);
+                data[12 + i * 2] = u[i];
+                data[13 + i * 2] = v[i];
+            }
+            System.arraycopy(normal, 0, data, 20, 3);
+        }
+
+        public float x(int vertex) { return data[vertex * 3]; }
+        public float y(int vertex) { return data[vertex * 3 + 1]; }
+        public float z(int vertex) { return data[vertex * 3 + 2]; }
+        public float u(int vertex) { return data[12 + vertex * 2]; }
+        public float v(int vertex) { return data[13 + vertex * 2]; }
+        public float normalX() { return data[20]; }
+        public float normalY() { return data[21]; }
+        public float normalZ() { return data[22]; }
+
+        public void writeTo(ByteBuffer buffer) {
+            for (float component : data) buffer.putFloat(component);
+        }
     }
 
 //    static {
@@ -144,7 +163,17 @@ public class GeoModel {
     public static native void nComputeBoneMatricesLocal(long handle, float[] animArray, int packedLight, ByteBuffer outBoneBuffer);
 
     public void buildNativeCache() {
-        if (bakedBones == null || bakedBones.isEmpty()) return;
+        if (nativeModelHandle != 0 || bakedBones == null || bakedBones.isEmpty()) return;
+        ByteBuffer buffer = serializeBakedMesh();
+        try {
+            nativeModelHandle = nInitModelCache(buffer);
+        } finally {
+            MemoryUtil.memFree(buffer);
+        }
+    }
+
+    /** The caller releases the returned native buffer with MemoryUtil.memFree. */
+    public ByteBuffer serializeBakedMesh() {
 
         int totalBones = bakedBones.size();
         int totalCubes = 0;
@@ -158,7 +187,7 @@ public class GeoModel {
         }
 
         int initBufferSize = 4 + (totalBones * 25) + (totalCubes * 5) + (totalQuads * 92);
-        ByteBuffer buffer = ByteBuffer.allocateDirect(initBufferSize).order(ByteOrder.nativeOrder());
+        ByteBuffer buffer = MemoryUtil.memAlloc(initBufferSize).order(ByteOrder.nativeOrder());
 
         buffer.putInt(bakedBones.size());
         for (BakedBone bone : bakedBones) {
@@ -174,25 +203,13 @@ public class GeoModel {
                 buffer.put((byte) (cube.cullable ? 1 : 0));
                 buffer.putInt(cube.quads.size());
                 for (BakedQuad quad : cube.quads) {
-                    for (int v = 0; v < 4; v++) {
-                        buffer.putFloat(quad.positions[v].x());
-                        buffer.putFloat(quad.positions[v].y());
-                        buffer.putFloat(quad.positions[v].z());
-                    }
-                    for (int v = 0; v < 4; v++) {
-                        buffer.putFloat(quad.uvs[v].x());
-                        buffer.putFloat(quad.uvs[v].y());
-                    }
-                    // 3 floats *4=12
-                    buffer.putFloat(quad.normal.x());
-                    buffer.putFloat(quad.normal.y());
-                    buffer.putFloat(quad.normal.z());
+                    quad.writeTo(buffer);
                 }
             }
         }
 
         buffer.position(0);
-        this.nativeModelHandle = nInitModelCache(buffer);
+        return buffer;
     }
 
     public void freeNativeCache() {

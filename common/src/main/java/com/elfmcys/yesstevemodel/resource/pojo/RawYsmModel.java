@@ -111,6 +111,8 @@ public class RawYsmModel {
         public int unkInt1, unkInt2, unkInt4;
 
         public List<RawBoneAnimation> boneAnimations = new ArrayList<>();
+        public byte[] deferredBoneTracks;
+        public int deferredBoneCount;
         public List<RawTimelineEvent> timelineEvents = new ArrayList<>();
         public List<RawSoundEffect> soundEffects = new ArrayList<>();
     }
@@ -125,8 +127,8 @@ public class RawYsmModel {
     public static class RawKeyframe {
         public float timestamp;
         public int interpolationMode; // 0: linear, 1: catmullrom
-        public Object[] postData = new Object[3];
-        public Object[] preData = new Object[3];
+        public Object[] postData;
+        public Object[] preData;
         public boolean hasPreData;
     }
 
