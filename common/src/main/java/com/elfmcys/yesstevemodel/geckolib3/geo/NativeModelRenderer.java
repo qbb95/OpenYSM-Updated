@@ -35,10 +35,26 @@ public class NativeModelRenderer {
      * 只把顶点写进给定的 {@link VertexConsumer}：不碰 GPU 直写路径，也不用 native SIMD 路径。
      * <p>
      * 用于外部捕获场景（例如 RealCamera 的模型绑定视图 / 绑定计算把几何从 SubmitNodeCollector 收走），
-     * 这种场景下渲染是延迟发生的，GPU / 帧缓冲直写既画不到捕获目标上，也没有意义。
+     * 保留完整几何供捕获方按 UV 查找绑定面。
      */
     public static void renderVertices(VertexConsumer buffer, PoseStack.Pose pose, GeoModel model, float[] boneParams, float[] stateBuffer, int textureIndex, int renderPartMask, int packedLight, int packedOverlay, float red, float green, float blue, float alpha) {
-        renderModel(buffer, pose, projectionModelViewMatrix, OptiFineDetector.isOptifinePresent(), model, boneParams, stateBuffer, textureIndex, renderPartMask, packedLight, packedOverlay, red, green, blue, alpha, true, false);
+        renderJavaVertices(buffer, pose, model, boneParams, stateBuffer, textureIndex, renderPartMask,
+                packedLight, packedOverlay, red, green, blue, alpha, null);
+    }
+
+    static void renderBodyVertices(VertexConsumer buffer, PoseStack.Pose pose, GeoModel model, float[] boneParams,
+            int textureIndex, int packedLight, int packedOverlay, float red, float green, float blue, float alpha,
+            Matrix4fc cullingProjectionView) {
+        renderJavaVertices(buffer, pose, model, boneParams, null, textureIndex, 0, packedLight, packedOverlay,
+                red, green, blue, alpha, cullingProjectionView);
+    }
+
+    static Matrix4f currentCullingProjectionView() {
+        // GUI 的正交投影 Y 向下；正比例缩放和平移不改变绕序。
+        Matrix4f projection = RenderSystem.getProjectionType() == com.mojang.blaze3d.ProjectionType.ORTHOGRAPHIC
+                ? new Matrix4f().scaling(1.0f, -1.0f, -1.0f)
+                : net.minecraft.client.Minecraft.getInstance().gameRenderer.getProjectionMatrix(net.minecraft.client.Minecraft.getInstance().options.fov().get());
+        return projection.mul(RenderSystem.getModelViewMatrix());
     }
 
     public static void renderMesh(VertexConsumer buffer, PoseStack.Pose pose, GeoModel model, float[] boneParams, float[] stateBuffer, int textureIndex, int renderPartMask, int packedLight, int packedOverlay, float red, float green, float blue, float alpha, Identifier textureLocation) {
@@ -115,28 +131,19 @@ public class NativeModelRenderer {
             float r, float g, float b, float a,
             boolean isPreview) {
 
-        renderModel(vertexConsumer, pose, projectionModelViewMatrix, isCompatMode, mesh, boneParams,
-                stateBuffer, textureIndex, renderPartMask, packedLight, packedOverlay, r, g, b, a,
-                isPreview, true);
+        renderJavaVertices(vertexConsumer, pose, mesh, boneParams, stateBuffer, textureIndex, renderPartMask,
+                packedLight, packedOverlay, r, g, b, a, currentCullingProjectionView());
     }
 
-    private static void renderModel(VertexConsumer vertexConsumer, PoseStack.Pose pose,
-            Matrix4f projectionModelViewMatrix, boolean isCompatMode, GeoModel mesh,
+    private static void renderJavaVertices(VertexConsumer vertexConsumer, PoseStack.Pose pose, GeoModel mesh,
             float[] boneParams, float[] stateBuffer, int textureIndex, int renderPartMask,
             int packedLight, int packedOverlay, float r, float g, float b, float a,
-            boolean isPreview, boolean cullFaces) {
+            Matrix4fc cullingProjectionView) {
         if (mesh.bakedBones == null || mesh.bakedBones.isEmpty()) return;
 
         // TODO: 修復GC壓力
         Matrix4f rootPoseMat = pose.pose();
         Matrix3f rootNormalMC = pose.normal();
-        // GUI 的正交投影 Y 向下；正比例缩放和平移不改变绕序。
-        // 外部几何捕获保留全部面，不能按当前主视角删掉绑定计算所需的顶点。
-        Matrix4f projMat = RenderSystem.getProjectionType() == com.mojang.blaze3d.ProjectionType.ORTHOGRAPHIC
-                ? new Matrix4f().scaling(1.0f, -1.0f, -1.0f)
-                : net.minecraft.client.Minecraft.getInstance().gameRenderer.getProjectionMatrix(net.minecraft.client.Minecraft.getInstance().options.fov().get());
-        projMat.mul(RenderSystem.getModelViewMatrix());
-
         Matrix4f identityMat = new Matrix4f();
         Matrix4f globalBoneMat = new Matrix4f();
         Matrix4f projBoneMat = new Matrix4f();
@@ -168,7 +175,9 @@ public class NativeModelRenderer {
 
             Matrix4f localBoneMat = boneLocalTransforms[i];
             globalBoneMat.set(rootPoseMat).mul(localBoneMat);
-            projBoneMat.set(projMat).mul(globalBoneMat);
+            if (cullingProjectionView != null) {
+                projBoneMat.set(cullingProjectionView).mul(globalBoneMat);
+            }
 
             // 法線全域矩陣
             localBoneMat.normal(localNormalMat);
@@ -178,7 +187,7 @@ public class NativeModelRenderer {
 
             for (GeoModel.BakedCube cube : bone.cubes) {
                 for (GeoModel.BakedQuad quad : cube.quads) {
-                    if (cullFaces && cube.cullable) {
+                    if (cullingProjectionView != null && cube.cullable) {
                         p1.set(quad.x(0), quad.y(0), quad.z(0), 1.0f).mul(projBoneMat);
                         p2.set(quad.x(1), quad.y(1), quad.z(1), 1.0f).mul(projBoneMat);
                         p3.set(quad.x(2), quad.y(2), quad.z(2), 1.0f).mul(projBoneMat);

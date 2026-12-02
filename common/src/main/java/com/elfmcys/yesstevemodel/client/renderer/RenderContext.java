@@ -32,6 +32,11 @@ public final class RenderContext {
         return CAMERA.get();
     }
 
+    public static boolean isRealCameraBodySubmission(SubmitNodeCollector collector) {
+        // Binding calculation and the model viewer use a plain storage collector.
+        return "com.xtracr.realcamera.renderer.RoutingSubmitCollector".equals(collector.getClass().getName());
+    }
+
     /**
      * 当前是否处于"外部捕获"上下文：即 collector 不是原版主提交队列（{@code GameRenderer#getSubmitNodeStorage()}），
      * 例如 RealCamera 的模型绑定视图 / 绑定计算会用自己新建的 SubmitNodeStorage 来抓取模型几何。

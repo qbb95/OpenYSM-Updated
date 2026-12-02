@@ -61,8 +61,17 @@ public interface IGeoRenderer<T extends AnimatableEntity<?>> {
         animatable.resetAnimationState();
         // 绝对 pivot 缓冲（stateBuffer）只是给 native 路径输出用的，这里传 null：避免在延迟渲染时
         // 回写共享数组、污染该模型后续帧的数据
-        collector.submitCustomGeometry(poseStack, renderType, (pose, buffer) ->
-                NativeModelRenderer.renderVertices(buffer, pose, geoModel, boneParams, null, textureIndex, 0, packedLight, packedOverlay, red, green, blue, alpha));
+        if (RenderContext.isRealCameraBodySubmission(collector)) {
+            // Snapshot the world projection and view while the camera's world pass is active.
+            var cullingProjectionView = NativeModelRenderer.currentCullingProjectionView();
+            collector.submitCustomGeometry(poseStack, renderType, (pose, buffer) ->
+                    NativeModelRenderer.renderBodyVertices(buffer, pose, geoModel, boneParams, textureIndex,
+                            packedLight, packedOverlay, red, green, blue, alpha, cullingProjectionView));
+        } else {
+            collector.submitCustomGeometry(poseStack, renderType, (pose, buffer) ->
+                    NativeModelRenderer.renderVertices(buffer, pose, geoModel, boneParams, null, textureIndex,
+                            0, packedLight, packedOverlay, red, green, blue, alpha));
+        }
         setCurrentModelRenderCycle(EModelRenderCycle.REPEATED);
     }
 
