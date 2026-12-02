@@ -385,6 +385,7 @@ public final class ServerModelManager {
         byte[] clientNextKey;
         int step = 0;
         List<ServerModelData> allowedModels = new ArrayList<>();
+        List<ServerModelData> transferPriorityModels = new ArrayList<>();
 
         // TODO: 未来可基于UUID持久化，这里目前每次加入生成固定clientKey
         PlayerSyncState() {new Random(114514).nextBytes(clientKey);}
@@ -650,6 +651,19 @@ public final class ServerModelManager {
         }
     }
 
+    private static List<long[]> prioritizeRequestedHashes(List<long[]> requestedHashes, List<ServerModelData> orderedModels) {
+        List<HashKey> preferredHashes = new ArrayList<>(orderedModels.size());
+        for (ServerModelData model : orderedModels) {
+            long[] hash = YsmCrypt.calculateModelHashes(model.getLoadedModelData().getModelHash(), serverKey);
+            preferredHashes.add(new HashKey(hash[0], hash[1]));
+        }
+        return com.elfmcys.yesstevemodel.util.ModelLoadOrder.prioritizeKeys(requestedHashes, preferredHashes,
+                hash -> new HashKey(hash[0], hash[1]));
+    }
+
+    private record HashKey(long first, long second) {
+    }
+
     private static int[] getPngDimensions(byte[] data) {
         if (data == null || data.length < 24) return new int[]{0, 0};
         if ((data[0] & 0xFF) != 0x89 || data[1] != 0x50 || data[2] != 0x4E || data[3] != 0x47) return new int[]{0, 0};
@@ -727,10 +741,13 @@ public final class ServerModelManager {
                 MinecraftServer currentServer = GameInstance.getServer();
                 if (currentServer == null) return;
 
+                List<ServerModelData> priorityModels = com.elfmcys.yesstevemodel.util.ModelLoadOrder.prioritize(CACHE_NAME_INFO, modelIds == null ? null : Arrays.asList(modelIds), getDefaultModelConfig().getLeft());
                 for (UUID uuid : uuids) {
                     PlayerSyncState state = syncStates.computeIfAbsent(uuid, k -> new PlayerSyncState());
                     state.allowedModels.clear();
                     state.allowedModels.addAll(CACHE_NAME_INFO.values());
+                    state.transferPriorityModels.clear();
+                    state.transferPriorityModels.addAll(priorityModels);
                     state.step = 1;
 
                     // HandshakePing
@@ -849,7 +866,8 @@ public final class ServerModelManager {
 
                 PendingTransfer transfer = new PendingTransfer();
 
-                for (long[] hashes : requestedHashes) {
+                List<long[]> transferHashes = prioritizeRequestedHashes(requestedHashes, state.transferPriorityModels);
+                for (long[] hashes : transferHashes) {
                     long hash1 = hashes[0];
                     long hash2 = hashes[1];
                     String fileName = String.format("%016x%016x", hash1, hash2);
@@ -993,7 +1011,10 @@ public final class ServerModelManager {
                 }
             }
             arrayList.sort((a, b) -> Float.compare(a.firstFloat(), b.firstFloat()));
-            nativeSyncModels(new UUID[]{serverPlayer.getUUID()}, new String[]{serverPlayer.getGameProfile().name()}, collectPlayerModelIds(arrayList.stream().map(it.unimi.dsi.fastutil.Pair::second).toList()), consumer);
+            LinkedHashSet<String> priorityModelIds = new LinkedHashSet<>();
+            ModelInfoCapability.get(serverPlayer).map(ModelInfoCapability::getModelId).ifPresent(priorityModelIds::add);
+            priorityModelIds.addAll(Arrays.asList(collectPlayerModelIds(arrayList.stream().map(it.unimi.dsi.fastutil.Pair::second).toList())));
+            nativeSyncModels(new UUID[]{serverPlayer.getUUID()}, new String[]{serverPlayer.getGameProfile().name()}, priorityModelIds.toArray(new String[0]), consumer);
         });
     }
 
