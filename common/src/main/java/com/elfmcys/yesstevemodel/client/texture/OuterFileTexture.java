@@ -17,6 +17,7 @@ import java.util.Map;
 
 public class OuterFileTexture extends AbstractTexture implements ITextureMap {
     private final byte[] data;
+    private boolean uploaded;
 
     private Map<ShadersTextureType, OuterFileTexture> suffixTextures = Reference2ReferenceMaps.emptyMap();
 
@@ -45,6 +46,7 @@ public class OuterFileTexture extends AbstractTexture implements ITextureMap {
                 FilterMode.NEAREST, FilterMode.NEAREST,
                 false
             );
+            this.uploaded = true;
         } catch (IOException e) {
             e.printStackTrace();
         } finally {
@@ -54,6 +56,16 @@ public class OuterFileTexture extends AbstractTexture implements ITextureMap {
                 image.close();
             }
         }
+    }
+
+    @Override
+    public void close() {
+        this.uploaded = false;
+        super.close();
+    }
+
+    public boolean isUploaded() {
+        return this.uploaded;
     }
 
     public void setSuffixTextures(Map<ShadersTextureType, OuterFileTexture> map) {

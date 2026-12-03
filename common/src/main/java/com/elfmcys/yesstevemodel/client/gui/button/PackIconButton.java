@@ -4,14 +4,12 @@ import com.elfmcys.yesstevemodel.YesSteveModel;
 import com.elfmcys.yesstevemodel.resource.models.ModelPackData;
 import com.elfmcys.yesstevemodel.client.gui.ModelMetadataPresenter;
 import com.elfmcys.yesstevemodel.util.FileTypeUtil;
-import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.renderer.texture.AbstractTexture;
-import net.minecraft.client.renderer.texture.MissingTextureAtlasSprite;
+import com.elfmcys.yesstevemodel.client.texture.OuterFileTexture;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.FormattedCharSequence;
@@ -22,31 +20,31 @@ import java.util.List;
 
 public class PackIconButton extends Button {
 
-    private static final Identifier default_pack_icon = Identifier.fromNamespaceAndPath(YesSteveModel.MOD_ID, "texture/default_pack_icon.png");
+    private static final Identifier DEFAULT_PACK_ICON = Identifier.fromNamespaceAndPath(YesSteveModel.MOD_ID, "texture/default_pack_icon.png");
 
     private final ModelPackData packData;
+    private final Identifier iconLocation;
 
     public PackIconButton(int x, int y, int width, int height, ModelPackData packData, OnPress onPress) {
         super(x, y, width, height, Component.literal(ModelMetadataPresenter.getLocalizedString(packData, "name", packData.getName())), onPress, DEFAULT_NARRATION);
         this.packData = packData;
+        this.iconLocation = packData.getTexture() == null ? null : FileTypeUtil.getPackIconLocation(packData.getPath());
     }
 
     public void renderContents(GuiGraphics guiGraphics, int mouseX, int mouseY, float partialTick) {
         Minecraft minecraft = Minecraft.getInstance();
         Font font = minecraft.font;
-        guiGraphics.fillGradient(getX(), getY(), getX() + this.width, getY() + this.height, -6598176, -6598176);
-        Identifier location = FileTypeUtil.getPackIconLocation(this.packData.getPath());
-        AbstractTexture texture = minecraft.getTextureManager().getTexture(location);
-        boolean missing = texture == null || location.equals(MissingTextureAtlasSprite.getLocation());
-        if (missing) {
-            guiGraphics.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, default_pack_icon, getX(), getY(), 0.0f, 0.0f, this.width, this.height, this.width, this.height);
-        } else {
-            guiGraphics.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, location, getX(), getY(), 0.0f, 0.0f, this.width, this.height, this.width, this.height);
-        }
-        List listSplit = font.split(getMessage(), 45);
+        guiGraphics.fill(getX(), getY(), getX() + this.width, getY() + this.height, 0xFF273347);
+        OuterFileTexture cover = this.packData.getTexture();
+        // Looking up an absent texture by ID can load Minecraft's checkerboard under that same ID.
+        boolean hasCover = cover != null && cover.isUploaded()
+                && minecraft.getTextureManager().getTexture(this.iconLocation) == cover;
+        Identifier icon = hasCover ? this.iconLocation : DEFAULT_PACK_ICON;
+        guiGraphics.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, icon, getX(), getY(), 0.0f, 0.0f, this.width, this.height, this.width, this.height);
+        List<FormattedCharSequence> listSplit = font.split(getMessage(), this.width - 7);
         if (listSplit.size() > 1) {
-            drawCenteredString(guiGraphics, font, (FormattedCharSequence) listSplit.get(0), getX() + (this.width / 2), (getY() + this.height) - 19, 0xFF555555);
-            drawCenteredString(guiGraphics, font, (FormattedCharSequence) listSplit.get(1), getX() + (this.width / 2), (getY() + this.height) - 10, 0xFF555555);
+            drawCenteredString(guiGraphics, font, listSplit.get(0), getX() + (this.width / 2), (getY() + this.height) - 19, 0xFF555555);
+            drawCenteredString(guiGraphics, font, listSplit.get(1), getX() + (this.width / 2), (getY() + this.height) - 10, 0xFF555555);
         } else {
             drawCenteredString(guiGraphics, font, getMessage(), getX() + (this.width / 2), (getY() + this.height) - 15, 0xFF555555);
         }

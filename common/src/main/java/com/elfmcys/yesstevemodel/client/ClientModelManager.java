@@ -865,7 +865,8 @@ public class ClientModelManager {
         }
 
         for (ModelPackData packData : modelPackMap.values()) {
-            if (!newPackMap.containsKey(packData.getPath()) && packData.getTexture() != null) {
+            ModelPackData nextPack = newPackMap.get(packData.getPath());
+            if (packData.getTexture() != null && (nextPack == null || nextPack.getTexture() == null)) {
                 Identifier location = FileTypeUtil.getPackIconLocation(packData.getPath());
                 Minecraft.getInstance().submit(() -> Minecraft.getInstance().getTextureManager().release(location));
             }
