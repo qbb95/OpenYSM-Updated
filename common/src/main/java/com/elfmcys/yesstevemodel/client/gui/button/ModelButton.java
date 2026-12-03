@@ -42,6 +42,8 @@ import java.util.Objects;
 public class ModelButton extends Button {
 
     private static final ResourceLocation ICON_TEXTURE = ResourceLocation.fromNamespaceAndPath(YesSteveModel.MOD_ID, "texture/icon.png");
+    private static final float FOREGROUND_DEPTH = 150.0f;
+    private static final float TITLE_DEPTH = FOREGROUND_DEPTH + 1.0f;
 
     public final boolean isStarred;
 
@@ -192,19 +194,24 @@ public class ModelButton extends Button {
         if (this.foregroundTexture != null) {
             guiGraphics.pose().pushPose();
             try {
-                guiGraphics.pose().translate(0.0f, 0.0f, 150.0f);
+                guiGraphics.pose().translate(0.0f, 0.0f, FOREGROUND_DEPTH);
                 GuiTextureBlit.blit(guiGraphics, this.foregroundTexture.getResourceLocation().get(), x, y, 0.0f, 0.0f, this.width, this.height, this.width, this.height);
             } finally {
                 guiGraphics.pose().popPose();
             }
         }
 
-        List listSplit = font.split(getMessage(), 45);
-        if (listSplit.size() > 1) {
-            guiGraphics.drawCenteredString(font, (FormattedCharSequence) listSplit.get(0), x + (this.width / 2), (y + this.height) - 19, 0xFFF3F0E0);
-            guiGraphics.drawCenteredString(font, (FormattedCharSequence) listSplit.get(1), x + (this.width / 2), (y + this.height) - 10, 0xFFF3F0E0);
+        if (this.foregroundTexture != null) {
+            // A custom foreground can cover the entire card, including the title area.
+            guiGraphics.pose().pushPose();
+            try {
+                guiGraphics.pose().translate(0.0f, 0.0f, TITLE_DEPTH);
+                drawTitle(guiGraphics, font, x, y);
+            } finally {
+                guiGraphics.pose().popPose();
+            }
         } else {
-            guiGraphics.drawCenteredString(font, getMessage(), x + (this.width / 2), (y + this.height) - 15, 0xFFF3F0E0);
+            drawTitle(guiGraphics, font, x, y);
         }
 
         if (!this.isStarred && isHoveredOrFocused()) {
@@ -225,6 +232,18 @@ public class ModelButton extends Button {
             });
         }
 
+    }
+
+    private void drawTitle(GuiGraphics guiGraphics, Font font, int x, int y) {
+        List<FormattedCharSequence> lines = font.split(getMessage(), 45);
+        int centerX = x + this.width / 2;
+        int bottom = y + this.height;
+        if (lines.size() > 1) {
+            guiGraphics.drawCenteredString(font, lines.get(0), centerX, bottom - 19, 0xFFF3F0E0);
+            guiGraphics.drawCenteredString(font, lines.get(1), centerX, bottom - 10, 0xFFF3F0E0);
+        } else {
+            guiGraphics.drawCenteredString(font, getMessage(), centerX, bottom - 15, 0xFFF3F0E0);
+        }
     }
 
     public void renderTooltip(GuiGraphics guiGraphics, Screen screen, int mouseX, int mouseY) {
