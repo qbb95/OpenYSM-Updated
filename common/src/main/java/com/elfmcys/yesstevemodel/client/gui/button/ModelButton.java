@@ -74,11 +74,13 @@ public class ModelButton extends Button {
     @Nullable
     private String cachedLanguage;
 
-    @Nullable
-    private List<Component> tooltipLines;
+    private int cachedTooltipWidth;
 
     @Nullable
-    private List<Component> detailedTooltipLines;
+    private List<FormattedCharSequence> tooltipLines;
+
+    @Nullable
+    private List<FormattedCharSequence> detailedTooltipLines;
 
     private long lastHoverTime;
 
@@ -248,24 +250,35 @@ public class ModelButton extends Button {
 
     public void renderTooltip(GuiGraphics guiGraphics, Screen screen, int mouseX, int mouseY) {
         if (isHovered()) {
-            String selected = Minecraft.getInstance().getLanguageManager().getSelected();
-            if (!Objects.equals(this.cachedLanguage, selected)) {
+            Minecraft minecraft = Minecraft.getInstance();
+            String selected = minecraft.getLanguageManager().getSelected();
+            // Leave room for the tooltip to flip to the other side of the cursor.
+            int maxWidth = Math.max(1, Math.min(320, guiGraphics.guiWidth() / 2 - 20));
+            if (!Objects.equals(this.cachedLanguage, selected) || this.cachedTooltipWidth != maxWidth) {
                 this.cachedLanguage = selected;
+                this.cachedTooltipWidth = maxWidth;
                 this.detailedTooltipLines = null;
                 this.tooltipLines = null;
             }
             if (InputConstants.isKeyDown(Minecraft.getInstance().getWindow().getWindow(), 340) || InputConstants.isKeyDown(Minecraft.getInstance().getWindow().getWindow(), 344)) {
                 if (this.detailedTooltipLines == null) {
-                    this.detailedTooltipLines = ModelMetadataPresenter.buildModelTooltip(this.renderContext, selected, this.modelIdHolder.getModelId(), true);
+                    this.detailedTooltipLines = wrapTooltip(minecraft.font, selected, maxWidth, true);
                 }
-                screen.setTooltipForNextRenderPass(this.detailedTooltipLines.stream().map(Component::getVisualOrderText).toList());
+                screen.setTooltipForNextRenderPass(this.detailedTooltipLines);
             } else {
                 if (this.tooltipLines == null) {
-                    this.tooltipLines = ModelMetadataPresenter.buildModelTooltip(this.renderContext, selected, this.modelIdHolder.getModelId(), false);
+                    this.tooltipLines = wrapTooltip(minecraft.font, selected, maxWidth, false);
                 }
-                screen.setTooltipForNextRenderPass(this.tooltipLines.stream().map(Component::getVisualOrderText).toList());
+                screen.setTooltipForNextRenderPass(this.tooltipLines);
             }
         }
+    }
+
+    private List<FormattedCharSequence> wrapTooltip(Font font, String locale, int maxWidth, boolean advanced) {
+        return ModelMetadataPresenter.buildModelTooltip(this.renderContext, locale, this.modelIdHolder.getModelId(), advanced)
+                .stream()
+                .flatMap(line -> font.split(line, maxWidth).stream())
+                .toList();
     }
 
     public boolean clicked(double mouseX, double mouseY) {
