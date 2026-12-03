@@ -252,8 +252,10 @@ public class ModelButton extends Button {
         if (isHovered()) {
             Minecraft minecraft = Minecraft.getInstance();
             String selected = minecraft.getLanguageManager().getSelected();
-            // Leave room for the tooltip to flip to the other side of the cursor.
-            int maxWidth = Math.max(1, Math.min(320, guiGraphics.guiWidth() / 2 - 20));
+            // Use the larger side of the card so long tooltips take fewer lines near the window edge.
+            int spaceToLeft = getX();
+            int spaceToRight = guiGraphics.guiWidth() - getX() - this.width;
+            int maxWidth = Math.max(1, Math.min(320, Math.max(spaceToLeft, spaceToRight) - 20));
             if (!Objects.equals(this.cachedLanguage, selected) || this.cachedTooltipWidth != maxWidth) {
                 this.cachedLanguage = selected;
                 this.cachedTooltipWidth = maxWidth;
