@@ -15,6 +15,7 @@ import java.util.Map;
 
 public class OuterFileTexture extends AbstractTexture implements ITextureMap {
     private final byte[] data;
+    private boolean uploaded;
 
     private Map<ShadersTextureType, OuterFileTexture> suffixTextures = Reference2ReferenceMaps.emptyMap();
 
@@ -43,6 +44,7 @@ public class OuterFileTexture extends AbstractTexture implements ITextureMap {
             int height = image.getHeight();
             TextureUtil.prepareImage(getId(), 0, width, height);
             image.upload(0, 0, 0, 0, 0, width, height, false, false, false, false);
+            this.uploaded = true;
         } catch (IOException e) {
             e.printStackTrace();
         }
@@ -50,7 +52,12 @@ public class OuterFileTexture extends AbstractTexture implements ITextureMap {
 
     @Override
     public void close() {
+        this.uploaded = false;
         releaseId();
+    }
+
+    public boolean isUploaded() {
+        return this.uploaded;
     }
 
     public void setSuffixTextures(Map<ShadersTextureType, OuterFileTexture> map) {

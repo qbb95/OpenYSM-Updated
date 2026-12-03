@@ -859,13 +859,13 @@ public class ClientModelManager {
                 ResourceLocation location2 = FileTypeUtil.getPackIconLocation(packData.getPath());
                 Minecraft.getInstance().submit(() -> {
                     Minecraft.getInstance().getTextureManager().register(location2, iconTexture);
-                    iconTexture.load();
                 });
             }
         }
 
         for (ModelPackData packData : modelPackMap.values()) {
-            if (!newPackMap.containsKey(packData.getPath()) && packData.getTexture() != null) {
+            ModelPackData nextPack = newPackMap.get(packData.getPath());
+            if (packData.getTexture() != null && (nextPack == null || nextPack.getTexture() == null)) {
                 ResourceLocation location = FileTypeUtil.getPackIconLocation(packData.getPath());
                 Minecraft.getInstance().submit(() -> Minecraft.getInstance().getTextureManager().release(location));
             }
