@@ -23,6 +23,12 @@ subprojects {
         archivesName = "$rootProject.archives_name-$project.name"
     }
 
+    tasks.withType(AbstractArchiveTask).configureEach {
+        if (name == 'remapJar' || name == 'remapSourcesJar') {
+            archiveVersion.set("${project.version}-mc${rootProject.minecraft_version}")
+        }
+    }
+
     repositories {
         flatDir {
             dirs rootProject.file('libs')
