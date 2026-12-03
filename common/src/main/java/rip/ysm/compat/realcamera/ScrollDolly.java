@@ -50,7 +50,7 @@ public final class ScrollDolly {
      * <p>
      * 注意：这里<b>不能</b>因为"这一 tick 没有新的滚轮输入"就回中。滚轮是离散事件
      * （20 tick/s 远慢于渲染帧率），若按 tick 无输入即清零，滚一格后约 1 tick 距离就被
-     * 抹掉，表现为镜头前探一下又被拉回原地。距离应由 {@link #isDollyAllowed()} 决定去留。
+     * 抹掉，表现为镜头前探一下又被拉回原地。距离应由 {@link #isDollyWindowOpen()} 决定去留。
      */
     public static void tickEnd() {
         if (distance == 0.0f) {
@@ -71,7 +71,7 @@ public final class ScrollDolly {
         Minecraft client = Minecraft.getInstance();
         // 只在"没有 GUI 打开"时接管滚轮：否则在背包 / 暂停菜单里滚列表也会被吃掉。
         // 注意这条只影响"能不能滚出新距离"，不能拿去判"要不要清空已有距离"（见 tickEnd）。
-        if (client.screen != null || client.getOverlay() != null) {
+        if (client.screen != null || client.getOverlay() != null || !RealCameraBinding.isYsmBindingActive()) {
             return false;
         }
         double max = GeneralConfig.REALCAMERA_SCROLL_DOLLY_MAX.get();
@@ -100,10 +100,14 @@ public final class ScrollDolly {
      * 是否接管滚轮输入另由 {@link #onScroll} 的 screen 判定负责。
      */
     private static boolean isDollyWindowOpen() {
-        if (!GeneralConfig.REALCAMERA_SCROLL_DOLLY.get().booleanValue() || !RealCameraBinding.isLoaded()) {
+        Minecraft client = Minecraft.getInstance();
+        if (!GeneralConfig.REALCAMERA_SCROLL_DOLLY.get()
+                || !GeneralConfig.REALCAMERA_BIND_ROTATION.get()
+                || !client.options.getCameraType().isFirstPerson()
+                || !RealCameraBinding.isBindingModeConfigured()) {
             return false;
         }
-        LocalPlayer player = Minecraft.getInstance().player;
+        LocalPlayer player = client.player;
         if (player == null) {
             return false;
         }

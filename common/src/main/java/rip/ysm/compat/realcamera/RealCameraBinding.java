@@ -50,6 +50,14 @@ public final class RealCameraBinding {
         return REALCAMERA_LOADED && RealCameraHolder.isActive();
     }
 
+    static boolean isBindingModeConfigured() {
+        return REALCAMERA_LOADED && DollyCameraAccess.isBindingModeConfigured();
+    }
+
+    static boolean isYsmBindingActive() {
+        return isActive() && DollyCameraAccess.hasYsmTarget();
+    }
+
     public static void register() {
         if (!REALCAMERA_LOADED || registered) {
             return;
@@ -107,6 +115,47 @@ public final class RealCameraBinding {
             return RealCameraHolder.emptyResult();
         }
         return RealCameraHolder.createResult(forward, upward, position);
+    }
+
+    // Keep optional dolly reflection independent so an API change cannot disable pose binding.
+    private static final class DollyCameraAccess {
+        private static final Access ACCESS = load();
+
+        private record Access(Method config, Field enabled, Field classic, Method currentTarget) {}
+
+        private static Access load() {
+            try {
+                Method config = Class.forName("com.xtracr.realcamera.config.ConfigFile").getMethod("config");
+                Class<?> configType = config.getReturnType();
+                Method currentTarget = Class.forName("com.xtracr.realcamera.RealCameraCore").getMethod("currentTarget");
+                return new Access(config, configType.getField("enabled"), configType.getField("isClassic"), currentTarget);
+            } catch (ReflectiveOperationException | LinkageError | SecurityException ignored) {
+                return null;
+            }
+        }
+
+        static boolean isBindingModeConfigured() {
+            if (ACCESS == null) {
+                return false;
+            }
+            try {
+                Object config = ACCESS.config().invoke(null);
+                return config != null && ACCESS.enabled().getBoolean(config) && !ACCESS.classic().getBoolean(config);
+            } catch (ReflectiveOperationException ignored) {
+                return false;
+            }
+        }
+
+        static boolean hasYsmTarget() {
+            if (ACCESS == null) {
+                return false;
+            }
+            try {
+                return ACCESS.currentTarget().invoke(null) == RealCameraHolder.bindTarget;
+            } catch (ReflectiveOperationException ignored) {
+                return false;
+            }
+        }
     }
 
     private static final class RealCameraHolder {
