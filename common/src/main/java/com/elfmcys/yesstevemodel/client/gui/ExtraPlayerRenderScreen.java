@@ -7,8 +7,6 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Checkbox;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.input.CharacterEvent;
-import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.util.FormattedCharSequence;
@@ -92,20 +90,17 @@ public class ExtraPlayerRenderScreen extends Screen {
             tipY += 10;
         }
         if (Minecraft.getInstance().player != null && !ExtraPlayerRenderConfig.DISABLE_PLAYER_RENDER.get().booleanValue()) {
-            ModelPreviewRenderer.submitPlayerOverlay(guiGraphics, Minecraft.getInstance().player, this.mouseStartX, this.mouseStartY, this.rotationX, this.rotationY, this.minecraft.getDeltaTracker().getGameTimeDeltaPartialTick(false));
+            ModelPreviewRenderer.submitPlayerOverlay(guiGraphics, Minecraft.getInstance().player, this.mouseStartX, this.mouseStartY, this.rotationX, this.rotationY, this.minecraft.getTimer().getGameTimeDeltaPartialTick(false));
         }
         super.render(guiGraphics, mouseX, mouseY, partialTick);
     }
 
     @Override
-    protected void renderBlurredBackground(net.minecraft.client.gui.GuiGraphics guiGraphics) {
+    protected void renderBlurredBackground(float partialTick) {
 
     }
 
-    public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        double mouseX = event.x();
-        double mouseY = event.y();
-        int button = event.button();
+    public boolean mouseClicked(double mouseX, double mouseY, int button) {
         boolean inLeftHandleX = ((double) (this.mouseStartX - this.offsetX)) < mouseX && mouseX < ((double) (this.mouseStartX + this.offsetX));
         boolean inLeftHandleY = ((double) (this.mouseStartY - this.offsetX)) < mouseY && mouseY < ((double) (this.mouseStartY + this.offsetX));
         if (button == 0 && inLeftHandleX && inLeftHandleY) {
@@ -118,18 +113,16 @@ public class ExtraPlayerRenderScreen extends Screen {
         if (button == 0 && inRightHandleX && inRightHandleY) {
             this.isRightDragging = true;
         }
-        return super.mouseClicked(event, doubleClick);
+        return super.mouseClicked(mouseX, mouseY, button);
     }
 
-    public boolean mouseReleased(MouseButtonEvent event) {
+    public boolean mouseReleased(double mouseX, double mouseY, int button) {
         this.isDragging = false;
         this.isRightDragging = false;
-        return super.mouseReleased(event);
+        return super.mouseReleased(mouseX, mouseY, button);
     }
 
-    public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
-        double mouseX = event.x();
-        double mouseY = event.y();
+    public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
         if (this.isRightDragging) {
             this.rotationX = (float) Math.min(mouseX - this.mouseStartX, (mouseY - this.mouseStartY) / 2.0d);
             return true;
@@ -139,19 +132,18 @@ public class ExtraPlayerRenderScreen extends Screen {
             this.mouseStartY = (int) mouseY;
             return true;
         }
-        if (event.button() == this.offsetY) {
+        if (button == this.offsetY) {
             this.rotationY += (float) (dragX * 2.0d);
             return true;
         }
         return false;
     }
 
-    public boolean charTyped(CharacterEvent event) {
-        int codePoint = event.codepoint();
-        if (Character.toLowerCase(codePoint) == RESET_KEY && Minecraft.getInstance().hasAltDown()) {
+    public boolean charTyped(char codePoint, int modifiers) {
+        if (Character.toLowerCase(codePoint) == RESET_KEY && Screen.hasAltDown()) {
             resetTransform();
         }
-        return super.charTyped(event);
+        return super.charTyped(codePoint, modifiers);
     }
 
     private void resetTransform() {

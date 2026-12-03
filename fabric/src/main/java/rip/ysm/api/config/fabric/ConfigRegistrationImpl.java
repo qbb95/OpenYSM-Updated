@@ -1,6 +1,6 @@
 package rip.ysm.api.config.fabric;
 
-import fuzs.forgeconfigapiport.fabric.api.v5.ConfigRegistry;
+import fuzs.forgeconfigapiport.fabric.api.forge.v4.ForgeConfigRegistry;
 import net.minecraftforge.common.ForgeConfigSpec;
 import net.neoforged.fml.config.ModConfig;
 
@@ -10,6 +10,6 @@ public final class ConfigRegistrationImpl {
     }
 
     public static void register(String modId, ModConfig.Type type, ForgeConfigSpec spec) {
-        ConfigRegistry.INSTANCE.register(modId, type, spec);
+        ForgeConfigRegistry.INSTANCE.register(modId, type, spec);
     }
 }

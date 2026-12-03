@@ -31,7 +31,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.network.Connection;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.message.StringFormattedMessage;
 import org.jetbrains.annotations.Nullable;
@@ -675,7 +675,7 @@ public class ClientModelManager {
         if (oldPreviews != null && !oldPreviews.isEmpty()) {
             for (ModelPackData preview : oldPreviews.values()) {
                 if (preview.getTexture() != null) {
-                    Identifier loc = FileTypeUtil.getPackIconLocation(preview.getPath());
+                    ResourceLocation loc = FileTypeUtil.getPackIconLocation(preview.getPath());
                     Minecraft.getInstance().execute(() -> {
                         Minecraft.getInstance().getTextureManager().release(loc);
                     });
@@ -751,7 +751,7 @@ public class ClientModelManager {
         return null;
     }
 
-    public static Identifier getDefaultTexture() {
+    public static ResourceLocation getDefaultTexture() {
         return defaultTexture.getResourceLocation().get();
     }
 
@@ -856,7 +856,7 @@ public class ClientModelManager {
             newPackMap.put(packData.getPath(), packData);
             OuterFileTexture iconTexture = packData.getTexture();
             if (iconTexture != null) {
-                Identifier location2 = FileTypeUtil.getPackIconLocation(packData.getPath());
+                ResourceLocation location2 = FileTypeUtil.getPackIconLocation(packData.getPath());
                 Minecraft.getInstance().submit(() -> {
                     Minecraft.getInstance().getTextureManager().register(location2, iconTexture);
                     iconTexture.load();
@@ -866,7 +866,7 @@ public class ClientModelManager {
 
         for (ModelPackData packData : modelPackMap.values()) {
             if (!newPackMap.containsKey(packData.getPath()) && packData.getTexture() != null) {
-                Identifier location = FileTypeUtil.getPackIconLocation(packData.getPath());
+                ResourceLocation location = FileTypeUtil.getPackIconLocation(packData.getPath());
                 Minecraft.getInstance().submit(() -> Minecraft.getInstance().getTextureManager().release(location));
             }
         }
@@ -890,10 +890,10 @@ public class ClientModelManager {
                         for (AbstractTexture tex : assembly.getTextures())
                             UploadManager.removeTexture(tex);
                         if (NativeLibLoader.isLoaded()) {
-                            for (Map.Entry<Identifier, ProjectileModelBundle> entry : assembly.getProjectileModels().entrySet()) {
+                            for (Map.Entry<ResourceLocation, ProjectileModelBundle> entry : assembly.getProjectileModels().entrySet()) {
                                 entry.getValue().getModel().freeNativeCache();
                             }
-                            for (Map.Entry<Identifier, VehicleModelBundle> entry : assembly.getVehicleModels().entrySet()) {
+                            for (Map.Entry<ResourceLocation, VehicleModelBundle> entry : assembly.getVehicleModels().entrySet()) {
                                 entry.getValue().getModel().freeNativeCache();
                             }
                             assembly.getAnimationBundle().getMainModel().freeNativeCache();

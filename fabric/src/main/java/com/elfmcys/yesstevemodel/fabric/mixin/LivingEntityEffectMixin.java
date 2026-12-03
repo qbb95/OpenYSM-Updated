@@ -1,17 +1,13 @@
 package com.elfmcys.yesstevemodel.fabric.mixin;
 
 import com.elfmcys.yesstevemodel.client.event.MobEffectEvent;
-import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
-import net.minecraft.world.entity.Entity;
-
-import java.util.Collection;
 
 @Mixin(LivingEntity.class)
 public abstract class LivingEntityEffectMixin {
@@ -22,11 +18,9 @@ public abstract class LivingEntityEffectMixin {
         MobEffectEvent.onEffectAdded(self, instance.getEffect(), instance.getAmplifier());
     }
 
-    @Inject(method = "onEffectsRemoved", at = @At("HEAD"))
-    private void ysm$onEffectsRemoved(Collection<MobEffectInstance> collection, CallbackInfo ci) {
+    @Inject(method = "onEffectRemoved", at = @At("HEAD"))
+    private void ysm$onEffectRemoved(MobEffectInstance instance, CallbackInfo ci) {
         LivingEntity self = (LivingEntity) (Object) this;
-        for (MobEffectInstance mobEffectInstance : collection) {
-            MobEffectEvent.onEffectRemoved(self, mobEffectInstance.getEffect());
-        }
+        MobEffectEvent.onEffectRemoved(self, instance.getEffect());
     }
 }

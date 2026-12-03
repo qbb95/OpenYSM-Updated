@@ -8,7 +8,7 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
-import net.minecraft.util.Util;
+import net.minecraft.Util;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -127,12 +127,12 @@ public class ModelUploadScreen extends Screen implements ModelUploadSession.List
         MutableComponent sub = Component.literal("Require standalone ysm model file.").withStyle(ChatFormatting.GRAY);
         int cx = this.width / 2;
         int cy = this.height / 2;
-        guiGraphics.pose().pushMatrix();
-        guiGraphics.pose().translate(cx, cy - 14);
-        guiGraphics.pose().scale(2.0f, 2.0f);
+        guiGraphics.pose().pushPose();
+        guiGraphics.pose().translate(cx, cy - 14, 0.0f);
+        guiGraphics.pose().scale(2.0f, 2.0f, 1.0f);
         int mw = this.font.width(main);
         guiGraphics.drawString(this.font, main, -mw / 2, 0, 0xFFFFFFFF);
-        guiGraphics.pose().popMatrix();
+        guiGraphics.pose().popPose();
         int sw = this.font.width(sub);
         guiGraphics.drawString(this.font, sub, cx - sw / 2, cy + 22, 0xFFAAAAAA);
         if (ModelUploadSession.hasServerLimits()) {

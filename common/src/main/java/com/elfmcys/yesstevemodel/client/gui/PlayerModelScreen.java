@@ -35,9 +35,6 @@ import net.minecraft.client.gui.components.Checkbox;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
-import net.minecraft.client.input.CharacterEvent;
-import net.minecraft.client.input.KeyEvent;
-import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.network.chat.Component;
@@ -469,7 +466,7 @@ public class PlayerModelScreen extends Screen implements IGuiWidget {
         guiGraphics.fillGradient(this.guiLeft + 138, this.guiTop, this.guiLeft + 420, this.guiTop + 235, -14540254, -14540254);
         guiGraphics.fillGradient(this.guiLeft + 351, this.guiTop + 7, this.guiLeft + 352, this.guiTop + 21, -790560, -790560);
         this.searchBox.render(guiGraphics, mouseX, mouseY, partialTick);
-        renderModelPreview(guiGraphics, mouseX, mouseY, this.minecraft.getDeltaTracker().getGameTimeDeltaPartialTick(false));
+        renderModelPreview(guiGraphics, mouseX, mouseY, this.minecraft.getTimer().getGameTimeDeltaPartialTick(false));
         if (this.searchBox.getValue().isEmpty() && !this.searchBox.isFocused()) {
             guiGraphics.drawString(this.font, Component.translatable("gui.yes_steve_model.search").withStyle(ChatFormatting.ITALIC), this.guiLeft + 148, this.guiTop + 10, 0xFF777777);
         }
@@ -484,10 +481,10 @@ public class PlayerModelScreen extends Screen implements IGuiWidget {
             renderer = "GPU";
         }
         String strVersionString = Platform.getMod(YesSteveModel.MOD_ID).getVersion();
-        guiGraphics.pose().pushMatrix();
-        guiGraphics.pose().translate(0.0f, 0.0f);
+        guiGraphics.pose().pushPose();
+        guiGraphics.pose().translate(0.0f, 0.0f, 0.0f);
         guiGraphics.drawString(this.font, strVersionString + " (" + renderer + ")", this.guiLeft + 2, this.guiTop + 226, ChatFormatting.DARK_GRAY.getColor().intValue() | 0xFF000000);
-        guiGraphics.pose().popMatrix();
+        guiGraphics.pose().popPose();
         if (StringUtils.isNotBlank(currentPath)) {
             int lineIndex = 0;
             List listSplit = this.font.split(Component.literal("📂 " + currentPath).withStyle(ChatFormatting.GRAY), 270);
@@ -516,12 +513,12 @@ public class PlayerModelScreen extends Screen implements IGuiWidget {
         });
         if (this.searchBox.isHovered()) {
             MutableComponent mutableComponentWithStyle = Component.translatable("gui.yes_steve_model.search.tip").withStyle(ChatFormatting.GRAY);
-            guiGraphics.setTooltipForNextFrame(this.font, this.font.split(mutableComponentWithStyle, 320), mouseX, mouseY);
+            setTooltipForNextRenderPass(this.font.split(mutableComponentWithStyle, 320));
         }
     }
 
     @Override
-    protected void renderBlurredBackground(GuiGraphics guiGraphics) {
+    protected void renderBlurredBackground(float partialTick) {
 
     }
 
@@ -583,9 +580,9 @@ public class PlayerModelScreen extends Screen implements IGuiWidget {
     }
 
     @Override
-    public void resize(int width, int height) {
+    public void resize(Minecraft minecraft, int width, int height) {
         String value = this.searchBox.getValue();
-        super.resize(width, height);
+        super.resize(minecraft, width, height);
         this.searchBox.setValue(value);
     }
 
@@ -599,16 +596,16 @@ public class PlayerModelScreen extends Screen implements IGuiWidget {
         }
     }
 
-    public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        if (this.searchBox.mouseClicked(event, doubleClick)) {
+    public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (this.searchBox.mouseClicked(mouseX, mouseY, button)) {
             setFocused(this.searchBox);
             return true;
         }
         if (this.searchBox.isFocused()) {
             this.searchBox.setFocused(false);
         }
-        boolean zMouseClicked = super.mouseClicked(event, doubleClick);
-        if (!zMouseClicked && event.button() == 1 && StringUtils.isNotBlank(currentPath)) {
+        boolean zMouseClicked = super.mouseClicked(mouseX, mouseY, button);
+        if (!zMouseClicked && button == 1 && StringUtils.isNotBlank(currentPath)) {
             Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0f));
             navigateUp();
             zMouseClicked = true;
@@ -616,12 +613,12 @@ public class PlayerModelScreen extends Screen implements IGuiWidget {
         return zMouseClicked;
     }
 
-    public boolean charTyped(CharacterEvent event) {
+    public boolean charTyped(char codePoint, int modifiers) {
         if (this.searchBox == null) {
             return false;
         }
         String value = this.searchBox.getValue();
-        if (this.searchBox.charTyped(event)) {
+        if (this.searchBox.charTyped(codePoint, modifiers)) {
             if (!Objects.equals(value, this.searchBox.getValue())) {
                 resetCurrentPage();
                 init();
@@ -632,17 +629,17 @@ public class PlayerModelScreen extends Screen implements IGuiWidget {
         return false;
     }
 
-    public boolean keyPressed(KeyEvent event) {
-        if (handleToggleKey(event)) {
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (handleToggleKey(keyCode, scanCode)) {
             return true;
         }
-        boolean zIsPresent = InputConstants.getKey(event).getNumericKeyValue().isPresent();
+        boolean zIsPresent = InputConstants.getKey(keyCode, scanCode).getNumericKeyValue().isPresent();
         String value = this.searchBox.getValue();
         if (zIsPresent) {
             return true;
         }
-        if (!this.searchBox.keyPressed(event)) {
-            return (this.searchBox.isFocused() && this.searchBox.isVisible() && event.key() != 256) || super.keyPressed(event);
+        if (!this.searchBox.keyPressed(keyCode, scanCode, modifiers)) {
+            return (this.searchBox.isFocused() && this.searchBox.isVisible() && keyCode != 256) || super.keyPressed(keyCode, scanCode, modifiers);
         }
         if (!Objects.equals(value, this.searchBox.getValue())) {
             resetCurrentPage();
@@ -652,8 +649,8 @@ public class PlayerModelScreen extends Screen implements IGuiWidget {
         return true;
     }
 
-    private boolean handleToggleKey(KeyEvent event) {
-        if (PlayerModelToggleKey.KEY_MAPPING.matches(event) && !this.searchBox.isFocused()) {
+    private boolean handleToggleKey(int keyCode, int scanCode) {
+        if (PlayerModelToggleKey.KEY_MAPPING.matches(keyCode, scanCode) && !this.searchBox.isFocused()) {
             onClose();
             return true;
         }

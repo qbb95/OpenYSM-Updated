@@ -25,7 +25,7 @@ import com.elfmcys.yesstevemodel.util.log.ILogger;
 import com.google.common.collect.Maps;
 import it.unimi.dsi.fastutil.objects.Object2ReferenceMap;
 import net.minecraft.client.Minecraft;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
@@ -79,7 +79,7 @@ public abstract class AnimatableEntity<TEntity extends Entity> {
     public interface AnimationControllerVisitor extends Consumer<Consumer<IAnimationController<?>>> {
     }
 
-    public abstract Identifier getTextureLocation();
+    public abstract ResourceLocation getTextureLocation();
 
     public abstract boolean isModelReady();
 
@@ -224,7 +224,7 @@ public abstract class AnimatableEntity<TEntity extends Entity> {
         Entity entity = this.entity;
         LivingEntity livingEntity = entity instanceof LivingEntity ? (LivingEntity) entity : null;
         int tickCount = this instanceof IPreviewAnimatable ? ClientTickEvent.getTickCount() : entity.tickCount;
-        float frameTime = partialTick != 1.0f ? partialTick : Minecraft.getInstance().getDeltaTracker().getGameTimeDeltaPartialTick(false);
+        float frameTime = partialTick != 1.0f ? partialTick : Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(false);
         boolean shouldSit = entity.isPassenger() && entity.getVehicle() != null && EntityDataBridge.shouldRiderSit(entity.getVehicle());
         float limbSwingAmount = 0.0f;
         float limbSwing = 0.0f;

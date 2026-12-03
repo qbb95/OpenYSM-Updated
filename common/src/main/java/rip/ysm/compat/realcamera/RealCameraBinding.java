@@ -9,7 +9,6 @@ import com.elfmcys.yesstevemodel.config.GeneralConfig;
 import dev.architectury.platform.Platform;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.client.renderer.entity.state.AvatarRenderState;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3f;
@@ -101,11 +100,10 @@ public final class RealCameraBinding {
             ScrollDolly.reset();
             return RealCameraHolder.emptyResult();
         }
-        AvatarRenderState renderState = RendererManager.getPlayerRenderer().createRenderState(player, partialTicks);
         Vector3f forward = new Vector3f();
         Vector3f upward = new Vector3f();
         Vector3f position = new Vector3f();
-        if (!RendererManager.getPlayerRenderer().computeBindPose(player, renderState, partialTicks, forward, upward, position)) {
+        if (!RendererManager.getPlayerRenderer().computeBindPose(player, partialTicks, forward, upward, position)) {
             return RealCameraHolder.emptyResult();
         }
         return RealCameraHolder.createResult(forward, upward, position);

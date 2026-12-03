@@ -1,15 +1,49 @@
 package com.elfmcys.yesstevemodel.client.renderer;
 
-import net.minecraft.client.renderer.rendertype.RenderType;
-import net.minecraft.client.renderer.rendertype.RenderTypes;
-import net.minecraft.resources.Identifier;
+import net.minecraft.Util;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.resources.ResourceLocation;
+import org.jetbrains.annotations.NotNull;
 
-public final class CustomEntityTranslucentRenderType {
+import java.util.Optional;
+import java.util.function.Function;
 
-    private CustomEntityTranslucentRenderType() {
+public class CustomEntityTranslucentRenderType extends RenderType {
+
+    private static final Function<ResourceLocation, CustomEntityTranslucentRenderType> CACHE = Util.memoize(CustomEntityTranslucentRenderType::new);
+
+    private final boolean useBlend;
+
+    private final RenderType delegate;
+    private final Optional<RenderType> outline;
+
+    private CustomEntityTranslucentRenderType(ResourceLocation resourceLocation) {
+        this(RenderType.entityTranslucent(resourceLocation));
     }
 
-    public static RenderType get(Identifier identifier) {
-        return RenderTypes.entityTranslucent(identifier);
+    private CustomEntityTranslucentRenderType(RenderType renderType) {
+        super("entity_translucent_ysm", renderType.format(), renderType.mode(), renderType.bufferSize(), renderType.affectsCrumbling(), false, renderType::setupRenderState, renderType::clearRenderState);
+        this.useBlend = renderType.isOutline();
+        this.delegate = renderType;
+        this.outline = renderType.outline();
+    }
+
+    public boolean isOutline() {
+        return this.useBlend;
+    }
+
+    @NotNull
+    public Optional<RenderType> outline() {
+        return this.outline;
+    }
+
+    @Override
+    public String toString() {
+        // RealCamera reads the texture ID from the composite layer description.
+        return delegate.toString();
+    }
+
+    public static CustomEntityTranslucentRenderType get(ResourceLocation resourceLocation) {
+        return CACHE.apply(resourceLocation);
     }
 }

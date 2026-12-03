@@ -1,39 +1,22 @@
 package com.elfmcys.yesstevemodel.fabric.mixin.client;
 
 import com.elfmcys.yesstevemodel.client.event.ReplacePlayerRenderEvent;
-import com.elfmcys.yesstevemodel.client.renderer.EntityRenderStateBindings;
 import com.mojang.blaze3d.vertex.PoseStack;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.model.player.PlayerModel;
 import net.minecraft.client.player.AbstractClientPlayer;
-import net.minecraft.client.renderer.entity.EntityRendererProvider;
-import net.minecraft.client.renderer.entity.LivingEntityRenderer;
-import net.minecraft.client.renderer.entity.player.AvatarRenderer;
-import net.minecraft.client.renderer.entity.state.AvatarRenderState;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.player.Player;
+import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.entity.player.PlayerRenderer;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/**
- * @author IzumiiKonata
- * Date: 2026/5/10 23:20
- */
-@Mixin(AvatarRenderer.class)
-public abstract class PlayerRendererMixin extends LivingEntityRenderer<AbstractClientPlayer, AvatarRenderState, PlayerModel> {
+@Mixin(PlayerRenderer.class)
+public abstract class PlayerRendererMixin {
 
-    public PlayerRendererMixin(EntityRendererProvider.Context context, PlayerModel entityModel, float f) {
-        super(context, entityModel, f);
-    }
-
-    @Override
-    public void submit(AvatarRenderState livingEntityRenderState, PoseStack poseStack, net.minecraft.client.renderer.SubmitNodeCollector submitNodeCollector, net.minecraft.client.renderer.state.CameraRenderState cameraRenderState) {
-        Entity entity = EntityRenderStateBindings.get(livingEntityRenderState);
-        if (entity instanceof Player player) {
-            if (ReplacePlayerRenderEvent.onRenderPlayerPre(player, livingEntityRenderState, Minecraft.getInstance().getDeltaTracker().getGameTimeDeltaPartialTick(true), poseStack, submitNodeCollector, cameraRenderState)) {
-                return;
-            }
+    @Inject(method = "render(Lnet/minecraft/client/player/AbstractClientPlayer;FFLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;I)V", at = @At("HEAD"), cancellable = true)
+    private void ysm$onRenderPlayerPre(AbstractClientPlayer entity, float entityYaw, float partialTick, PoseStack poseStack, MultiBufferSource bufferSource, int packedLight, CallbackInfo ci) {
+        if (ReplacePlayerRenderEvent.onRenderPlayerPre(entity, partialTick, poseStack, bufferSource, packedLight)) {
+            ci.cancel();
         }
-
-        super.submit(livingEntityRenderState, poseStack, submitNodeCollector, cameraRenderState);
     }
 }

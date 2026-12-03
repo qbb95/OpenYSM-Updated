@@ -59,7 +59,7 @@ public class AuthModelsCapability {
     public void deserializeNBT(ListTag listTag) {
         this.authModels.clear();
         for (Tag tag : listTag) {
-            this.authModels.add(tag.asString().orElse(""));
+            this.authModels.add(tag.getAsString());
         }
     }
 }

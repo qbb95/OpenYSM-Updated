@@ -1,9 +1,9 @@
 package com.elfmcys.yesstevemodel.capability.fabric;
 
 import com.elfmcys.yesstevemodel.capability.ModelInfoCapability;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.world.level.storage.ValueInput;
-import net.minecraft.world.level.storage.ValueOutput;
+import net.minecraft.nbt.Tag;
 import org.ladysnake.cca.api.v3.component.Component;
 
 public final class ModelInfoComponent implements Component {
@@ -15,12 +15,14 @@ public final class ModelInfoComponent implements Component {
     }
 
     @Override
-    public void readData(ValueInput input) {
-        input.read("ModelInfo", CompoundTag.CODEC).ifPresent(capability::deserializeNBT);
+    public void readFromNbt(CompoundTag tag, HolderLookup.Provider registries) {
+        if (tag.contains("ModelInfo", Tag.TAG_COMPOUND)) {
+            capability.deserializeNBT(tag.getCompound("ModelInfo"));
+        }
     }
 
     @Override
-    public void writeData(ValueOutput output) {
-        output.store("ModelInfo", CompoundTag.CODEC, capability.serializeNBT());
+    public void writeToNbt(CompoundTag tag, HolderLookup.Provider registries) {
+        tag.put("ModelInfo", capability.serializeNBT());
     }
 }

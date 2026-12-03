@@ -1,22 +1,22 @@
 package com.elfmcys.yesstevemodel.client.gui.button;
 
+import com.elfmcys.yesstevemodel.client.gui.GuiTextureBlit;
 import com.elfmcys.yesstevemodel.resource.models.AuthorInfo;
 import com.elfmcys.yesstevemodel.client.model.ModelAssembly;
 import com.elfmcys.yesstevemodel.client.gui.ModelMetadataPresenter;
 import com.google.common.collect.Lists;
 import net.minecraft.ChatFormatting;
-import net.minecraft.util.Util;
+import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.ConfirmLinkScreen;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.input.InputWithModifiers;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.FormattedText;
 import net.minecraft.network.chat.MutableComponent;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FormattedCharSequence;
 
 import java.util.List;
@@ -27,7 +27,7 @@ public class AuthorButton extends Button {
 
     private final ModelAssembly modelAssembly;
 
-    private final Identifier Identifier;
+    private final ResourceLocation avatar;
 
     private final int authorIndex;
 
@@ -37,13 +37,13 @@ public class AuthorButton extends Button {
 
     private final Screen parentScreen;
 
-    public AuthorButton(int x, int y, AuthorInfo authorInfo, ModelAssembly modelAssembly, Identifier Identifier, int authorIndex, Screen screen) {
+    public AuthorButton(int x, int y, AuthorInfo authorInfo, ModelAssembly modelAssembly, ResourceLocation avatar, int authorIndex, Screen screen) {
         super(x, y, 70, 130, Component.empty(), button -> {
         }, DEFAULT_NARRATION);
         this.selectedContactIndex = -1;
         this.authorInfo = authorInfo;
         this.modelAssembly = modelAssembly;
-        this.Identifier = Identifier;
+        this.avatar = avatar;
         this.authorIndex = authorIndex;
         this.componentList = Lists.newArrayList();
         if (this.authorInfo != null) {
@@ -56,9 +56,9 @@ public class AuthorButton extends Button {
         return new AuthorButton(x, y, null, null, null, -1, screen);
     }
 
-    public void renderContents(GuiGraphics guiGraphics, int mouseX, int mouseY, float partialTick) {
+    public void renderWidget(GuiGraphics guiGraphics, int mouseX, int mouseY, float partialTick) {
         Font font = Minecraft.getInstance().font;
-        if (this.authorInfo == null || this.modelAssembly == null || this.Identifier == null) {
+        if (this.authorInfo == null || this.modelAssembly == null || this.avatar == null) {
             guiGraphics.fillGradient(getX(), getY(), getX() + this.width, getY() + this.height, -1891417534, -1891417534);
             guiGraphics.drawCenteredString(font, Component.literal("......"), getX() + (this.width / 2), getY() + (this.height / 2), ChatFormatting.GRAY.getColor().intValue() | 0xFF000000);
             return;
@@ -68,7 +68,7 @@ public class AuthorButton extends Button {
         } else {
             guiGraphics.fillGradient(getX(), getY(), getX() + this.width, getY() + this.height, -1891417534, -1891417534);
         }
-        guiGraphics.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, this.Identifier, getX() + 3, getY() + 3, 0.0f, 0.0f, 64, 64, 64, 64);
+        GuiTextureBlit.blit(guiGraphics, this.avatar, getX() + 3, getY() + 3, 0.0f, 0.0f, 64, 64, 64, 64);
         String str = ModelMetadataPresenter.getLocalizedModelString(this.modelAssembly, "metadata.authors.%d.name".formatted(this.authorIndex), this.authorInfo.getName());
         String str2 = ModelMetadataPresenter.getLocalizedModelString(this.modelAssembly, "metadata.authors.%d.role".formatted(this.authorIndex), this.authorInfo.getRole());
         String str3 = ModelMetadataPresenter.getLocalizedModelString(this.modelAssembly, "metadata.authors.%d.comment".formatted(this.authorIndex), this.authorInfo.getComment());
@@ -90,7 +90,7 @@ public class AuthorButton extends Button {
 
     public void refreshContactComponents(GuiGraphics guiGraphics, Screen screen, int mouseX, int mouseY) {
         if (this.isHovered && !this.componentList.isEmpty()) {
-            guiGraphics.setComponentTooltipForNextFrame(Minecraft.getInstance().font, this.componentList, mouseX, mouseY);
+            screen.setTooltipForNextRenderPass(this.componentList.stream().map(Component::getVisualOrderText).toList());
         } else if (this.selectedContactIndex != -1) {
             this.selectedContactIndex = -1;
             renderTooltip(false);
@@ -135,7 +135,7 @@ public class AuthorButton extends Button {
     }
 
     @Override
-    public void onPress(InputWithModifiers input) {
+    public void onPress() {
         String link;
         if (this.authorInfo == null) {
             return;

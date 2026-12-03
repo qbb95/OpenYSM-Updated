@@ -5,7 +5,7 @@ import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 
 public record YSMPayload(byte[] data) implements CustomPacketPayload {
 
@@ -13,7 +13,7 @@ public record YSMPayload(byte[] data) implements CustomPacketPayload {
 
     public static StreamCodec<RegistryFriendlyByteBuf, YSMPayload> CODEC;
 
-    public static void init(Identifier channelId) {
+    public static void init(ResourceLocation channelId) {
         TYPE = new Type<>(channelId);
         CODEC = StreamCodec.of(
                 (buf, payload) -> {

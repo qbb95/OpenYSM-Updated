@@ -1,11 +1,8 @@
 package rip.ysm.gpu;
 
 import com.elfmcys.yesstevemodel.geckolib3.geo.render.built.GeoModel;
-import com.elfmcys.yesstevemodel.mixin.client.GlBufferAccessor;
-import com.mojang.blaze3d.buffers.GpuBuffer;
-import com.mojang.blaze3d.opengl.GlStateManager;
-import com.mojang.blaze3d.systems.RenderSystem;
-import org.lwjgl.opengl.GL45;
+import com.mojang.blaze3d.platform.GlStateManager;
+import org.lwjgl.opengl.GL15;
 import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
@@ -14,7 +11,7 @@ public final class GpuMesh {
     public final long pointer;
     public final int vao;
     public final int vbo;
-    public final GpuBuffer ibo;
+    public final int ibo;
     public final int boneSsbo;
     public final int vertexCount;
     public final int indexCount;
@@ -24,10 +21,10 @@ public final class GpuMesh {
     public final int partMask3Start, partMask3Count;
     public final ByteBuffer perFrameBoneBuffer;
 
-    private GpuBuffer xformVbo;
+    private int xformVbo;
     private boolean disposed = false;
 
-    GpuMesh(long pointer, int vao, int vbo, GpuBuffer ibo, int boneSsbo, int vertexCount, int indexCount, int boneCount, int pm1s, int pm1c, int pm2s, int pm2c, int pm3s, int pm3c) {
+    GpuMesh(long pointer, int vao, int vbo, int ibo, int boneSsbo, int vertexCount, int indexCount, int boneCount, int pm1s, int pm1c, int pm2s, int pm2c, int pm3s, int pm3c) {
         this.pointer = pointer;
         this.vao = vao;
         this.vbo = vbo;
@@ -67,30 +64,33 @@ public final class GpuMesh {
     }
 
     public int iboHandle() {
-        return ((GlBufferAccessor) (Object) ibo).ysm$getHandle();
-    }
-
-    public GpuBuffer xformVbo() {
-        return xformVbo;
+        return ibo;
     }
 
     public int xformVboHandle() {
-        return xformVbo == null ? 0 : ((GlBufferAccessor) (Object) xformVbo).ysm$getHandle();
+        return xformVbo;
     }
 
     public void ensureXformBuffers() {
-        if (xformVbo != null) return;
-        xformVbo = RenderSystem.getDevice().createBuffer(() -> "ysm-xform-vbo", GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_COPY_DST, (long) vertexCount * 36);
+        if (xformVbo != 0) return;
+        int savedArrayBuffer = GL15.glGetInteger(GL15.GL_ARRAY_BUFFER_BINDING);
+        xformVbo = GlStateManager._glGenBuffers();
+        try {
+            GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, xformVbo);
+            GlStateManager._glBufferData(GL15.GL_ARRAY_BUFFER, (long) vertexCount * 36, GL15.GL_DYNAMIC_DRAW);
+        } finally {
+            GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, savedArrayBuffer);
+        }
     }
 
     public void dispose() {
         if (disposed) return;
         disposed = true;
         GlStateManager._glDeleteBuffers(vbo);
-        ibo.close();
+        GlStateManager._glDeleteBuffers(ibo);
         GlStateManager._glDeleteBuffers(boneSsbo);
-        GL45.glDeleteVertexArrays(vao);
-        if (xformVbo != null) xformVbo.close();
+        GlStateManager._glDeleteVertexArrays(vao);
+        if (xformVbo != 0) GlStateManager._glDeleteBuffers(xformVbo);
         if (pointer != 0) {
             GeoModel.nFreeGpuMesh(pointer);
         }

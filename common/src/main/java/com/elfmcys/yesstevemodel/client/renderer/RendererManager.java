@@ -1,12 +1,11 @@
 package com.elfmcys.yesstevemodel.client.renderer;
 
 import com.elfmcys.yesstevemodel.YesSteveModel;
-import com.elfmcys.yesstevemodel.mixin.client.EntityRenderDispatcherAccessor;
 import dev.architectury.registry.ReloadListenerRegistry;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.PackType;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
@@ -31,7 +30,7 @@ public class RendererManager {
             return;
         }
         ResourceManagerReloadListener listener = resourceManager -> resetRenderers();
-        ReloadListenerRegistry.register(PackType.CLIENT_RESOURCES, listener, Identifier.fromNamespaceAndPath(YesSteveModel.MOD_ID, "renderer_manager"));
+        ReloadListenerRegistry.register(PackType.CLIENT_RESOURCES, listener, ResourceLocation.fromNamespaceAndPath(YesSteveModel.MOD_ID, "renderer_manager"));
     }
 
     private static void resetRenderers() {
@@ -46,18 +45,7 @@ public class RendererManager {
             return;
         }
         EntityRenderDispatcher entityRenderDispatcher = Minecraft.getInstance().getEntityRenderDispatcher();
-        EntityRendererProvider.Context context = new EntityRendererProvider.Context(
-                entityRenderDispatcher,
-                Minecraft.getInstance().getItemModelResolver(),
-                Minecraft.getInstance().getMapRenderer(),
-                Minecraft.getInstance().getBlockRenderer(),
-                resourceManager,
-                Minecraft.getInstance().getEntityModels(),
-                ((EntityRenderDispatcherAccessor) Minecraft.getInstance().getEntityRenderDispatcher()).getEquipmentAssetManager(),
-                Minecraft.getInstance().getAtlasManager(),
-                Minecraft.getInstance().font,
-                Minecraft.getInstance().playerSkinRenderCache()
-        );
+        EntityRendererProvider.Context context = new EntityRendererProvider.Context(entityRenderDispatcher, Minecraft.getInstance().getItemRenderer(), Minecraft.getInstance().getBlockRenderer(), entityRenderDispatcher.getItemInHandRenderer(), resourceManager, Minecraft.getInstance().getEntityModels(), Minecraft.getInstance().font);
         playerRenderer = new CustomPlayerRenderer(context);
         projectileRenderer = new ProjectileRenderer(context);
         handRenderer = new HandItemRenderer();

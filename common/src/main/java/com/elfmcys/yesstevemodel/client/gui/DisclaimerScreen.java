@@ -54,7 +54,7 @@ public class DisclaimerScreen extends Screen {
     }
 
     @Override
-    protected void renderBlurredBackground(net.minecraft.client.gui.GuiGraphics guiGraphics) {
+    protected void renderBlurredBackground(float partialTick) {
 
     }
 

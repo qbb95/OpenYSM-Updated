@@ -1,59 +1,46 @@
 package com.elfmcys.yesstevemodel.client.renderer;
 
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.SubmitNodeCollector;
-import net.minecraft.client.renderer.state.CameraRenderState;
-import org.jetbrains.annotations.Nullable;
+import net.minecraft.client.renderer.MultiBufferSource;
 
 public final class RenderContext {
-    private static final ThreadLocal<SubmitNodeCollector> COLLECTOR = new ThreadLocal<>();
-    private static final ThreadLocal<CameraRenderState> CAMERA = new ThreadLocal<>();
+    private static final ThreadLocal<MultiBufferSource> BUFFER = new ThreadLocal<>();
+    private static final ClassValue<Boolean> REAL_CAMERA_CAPTURE = new ClassValue<>() {
+        @Override
+        protected Boolean computeValue(Class<?> type) {
+            if (type.getName().equals("com.xtracr.realcamera.renderer.MultiVertexCatcher")) {
+                return true;
+            }
+            for (Class<?> implemented : type.getInterfaces()) {
+                if (get(implemented)) {
+                    return true;
+                }
+            }
+            return type.getSuperclass() != null && get(type.getSuperclass());
+        }
+    };
 
     private RenderContext() {
     }
 
-    public static void enter(SubmitNodeCollector collector, CameraRenderState cameraState) {
-        COLLECTOR.set(collector);
-        CAMERA.set(cameraState);
+    public static MultiBufferSource enter(MultiBufferSource buffer) {
+        MultiBufferSource previous = BUFFER.get();
+        BUFFER.set(buffer);
+        return previous;
     }
 
-    public static void exit() {
-        COLLECTOR.remove();
-        CAMERA.remove();
+    public static void restore(MultiBufferSource previous) {
+        if (previous == null) {
+            BUFFER.remove();
+        } else {
+            BUFFER.set(previous);
+        }
     }
 
-    @Nullable
-    public static SubmitNodeCollector collector() {
-        return COLLECTOR.get();
-    }
-
-    @Nullable
-    public static CameraRenderState camera() {
-        return CAMERA.get();
-    }
-
-    public static boolean isRealCameraBodySubmission(SubmitNodeCollector collector) {
-        // Binding calculation and the model viewer use a plain storage collector.
-        return "com.xtracr.realcamera.renderer.RoutingSubmitCollector".equals(collector.getClass().getName());
-    }
-
-    /**
-     * 当前是否处于"外部捕获"上下文：即 collector 不是原版主提交队列（{@code GameRenderer#getSubmitNodeStorage()}），
-     * 例如 RealCamera 的模型绑定视图 / 绑定计算会用自己新建的 SubmitNodeStorage 来抓取模型几何。
-     * <p>
-     * 此时模型网格必须通过 {@code collector.submitCustomGeometry} 交给捕获方，而不能写进
-     * {@code Minecraft#renderBuffers().bufferSource()}（那样捕获方永远拿不到几何），
-     * 也不能走 GPU 直写路径（会画到当前帧缓冲而不是捕获目标上）。
-     */
     public static boolean isExternalCapture() {
-        SubmitNodeCollector current = COLLECTOR.get();
-        if (current == null) {
-            return false;
-        }
-        Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft == null || minecraft.gameRenderer == null) {
-            return true;
-        }
-        return minecraft.gameRenderer.getSubmitNodeStorage() != current;
+        return isExternalCapture(BUFFER.get());
+    }
+
+    public static boolean isExternalCapture(MultiBufferSource buffer) {
+        return buffer != null && REAL_CAMERA_CAPTURE.get(buffer.getClass());
     }
 }

@@ -1,5 +1,6 @@
 package com.elfmcys.yesstevemodel.client.gui.button;
 
+import com.elfmcys.yesstevemodel.client.gui.GuiTextureBlit;
 import com.elfmcys.yesstevemodel.YesSteveModel;
 import com.elfmcys.yesstevemodel.resource.models.ModelPackData;
 import com.elfmcys.yesstevemodel.client.gui.ModelMetadataPresenter;
@@ -13,7 +14,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.MissingTextureAtlasSprite;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FormattedCharSequence;
 import org.apache.commons.lang3.StringUtils;
 
@@ -22,7 +23,7 @@ import java.util.List;
 
 public class PackIconButton extends Button {
 
-    private static final Identifier default_pack_icon = Identifier.fromNamespaceAndPath(YesSteveModel.MOD_ID, "texture/default_pack_icon.png");
+    private static final ResourceLocation default_pack_icon = ResourceLocation.fromNamespaceAndPath(YesSteveModel.MOD_ID, "texture/default_pack_icon.png");
 
     private final ModelPackData packData;
 
@@ -31,17 +32,17 @@ public class PackIconButton extends Button {
         this.packData = packData;
     }
 
-    public void renderContents(GuiGraphics guiGraphics, int mouseX, int mouseY, float partialTick) {
+    public void renderWidget(GuiGraphics guiGraphics, int mouseX, int mouseY, float partialTick) {
         Minecraft minecraft = Minecraft.getInstance();
         Font font = minecraft.font;
         guiGraphics.fillGradient(getX(), getY(), getX() + this.width, getY() + this.height, -6598176, -6598176);
-        Identifier location = FileTypeUtil.getPackIconLocation(this.packData.getPath());
+        ResourceLocation location = FileTypeUtil.getPackIconLocation(this.packData.getPath());
         AbstractTexture texture = minecraft.getTextureManager().getTexture(location);
         boolean missing = texture == null || location.equals(MissingTextureAtlasSprite.getLocation());
         if (missing) {
-            guiGraphics.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, default_pack_icon, getX(), getY(), 0.0f, 0.0f, this.width, this.height, this.width, this.height);
+            GuiTextureBlit.blit(guiGraphics, default_pack_icon, getX(), getY(), 0.0f, 0.0f, this.width, this.height, this.width, this.height);
         } else {
-            guiGraphics.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, location, getX(), getY(), 0.0f, 0.0f, this.width, this.height, this.width, this.height);
+            GuiTextureBlit.blit(guiGraphics, location, getX(), getY(), 0.0f, 0.0f, this.width, this.height, this.width, this.height);
         }
         List listSplit = font.split(getMessage(), 45);
         if (listSplit.size() > 1) {
@@ -65,7 +66,7 @@ public class PackIconButton extends Button {
         }
         List<Component> listSingletonList = Collections.singletonList(Component.literal(str));
         if (isHovered()) {
-            guiGraphics.setComponentTooltipForNextFrame(Minecraft.getInstance().font, listSingletonList, mouseX, mouseY);
+            screen.setTooltipForNextRenderPass(listSingletonList.stream().map(Component::getVisualOrderText).toList());
         }
     }
 

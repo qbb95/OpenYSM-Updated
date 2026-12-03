@@ -16,9 +16,8 @@ public class ShieldBlockCooldownEvent {
 
     public static void onLivingTick(LivingEntity entity) {
         net.minecraft.nbt.CompoundTag tag = EntityDataBridge.getPersistentData(entity);
-        java.util.Optional<Integer> cooldown = tag.getInt(TAG_KEY);
-        if (cooldown.isPresent()) {
-            int i = cooldown.get();
+        if (tag.contains(TAG_KEY, net.minecraft.nbt.Tag.TAG_ANY_NUMERIC)) {
+            int i = tag.getInt(TAG_KEY);
             if (i > 0) {
                 tag.putInt(TAG_KEY, i - 1);
             } else {
@@ -28,6 +27,6 @@ public class ShieldBlockCooldownEvent {
     }
 
     public static boolean isOnCooldown(LivingEntity livingEntity) {
-        return EntityDataBridge.getPersistentData(livingEntity).getInt(TAG_KEY).isPresent();
+        return EntityDataBridge.getPersistentData(livingEntity).contains(TAG_KEY, net.minecraft.nbt.Tag.TAG_ANY_NUMERIC);
     }
 }

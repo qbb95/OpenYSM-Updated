@@ -6,12 +6,11 @@ import com.elfmcys.yesstevemodel.NativeLibLoader;
 import com.elfmcys.yesstevemodel.client.renderer.ModelPreviewRenderer;
 import com.elfmcys.yesstevemodel.config.GeneralConfig;
 import com.elfmcys.yesstevemodel.geckolib3.geo.render.built.*;
-import com.elfmcys.yesstevemodel.util.log.ChatLogger;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.renderer.LightTexture;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import org.joml.*;
 import rip.ysm.compat.oculus.OculusCompat;
 import rip.ysm.compat.optifine.OptiFineDetector;
@@ -42,36 +41,18 @@ public class NativeModelRenderer {
                 packedLight, packedOverlay, red, green, blue, alpha, null);
     }
 
-    static void renderBodyVertices(VertexConsumer buffer, PoseStack.Pose pose, GeoModel model, float[] boneParams,
-            int textureIndex, int packedLight, int packedOverlay, float red, float green, float blue, float alpha,
-            Matrix4fc cullingProjectionView) {
-        renderJavaVertices(buffer, pose, model, boneParams, null, textureIndex, 0, packedLight, packedOverlay,
-                red, green, blue, alpha, cullingProjectionView);
-    }
-
     static Matrix4f currentCullingProjectionView() {
-        // GUI 的正交投影 Y 向下；正比例缩放和平移不改变绕序。
-        Matrix4f projection = RenderSystem.getProjectionType() == com.mojang.blaze3d.ProjectionType.ORTHOGRAPHIC
-                ? new Matrix4f().scaling(1.0f, -1.0f, -1.0f)
-                : net.minecraft.client.Minecraft.getInstance().gameRenderer.getProjectionMatrix(net.minecraft.client.Minecraft.getInstance().options.fov().get());
-        return projection.mul(RenderSystem.getModelViewMatrix());
+        return new Matrix4f(RenderSystem.getProjectionMatrix()).mul(RenderSystem.getModelViewMatrix());
     }
 
-    public static void renderMesh(VertexConsumer buffer, PoseStack.Pose pose, GeoModel model, float[] boneParams, float[] stateBuffer, int textureIndex, int renderPartMask, int packedLight, int packedOverlay, float red, float green, float blue, float alpha, Identifier textureLocation) {
+    public static void renderMesh(VertexConsumer buffer, PoseStack.Pose pose, GeoModel model, float[] boneParams, float[] stateBuffer, int textureIndex, int renderPartMask, int packedLight, int packedOverlay, float red, float green, float blue, float alpha, ResourceLocation textureLocation) {
         OculusCompat.updatePBRState();
         boolean isCompatMode = OptiFineDetector.isOptifinePresent() || GeneralConfig.USE_COMPATIBILITY_RENDERER.get();
-        projectionModelViewMatrix.set(net.minecraft.client.Minecraft.getInstance().gameRenderer.getProjectionMatrix(net.minecraft.client.Minecraft.getInstance().options.fov().get())).mul(RenderSystem.getModelViewMatrix());
+        projectionModelViewMatrix.set(RenderSystem.getProjectionMatrix()).mul(RenderSystem.getModelViewMatrix());
         boolean isPreview = ModelPreviewRenderer.isPreview() || ModelPreviewRenderer.isExtraPlayer();
 
-        if (textureLocation != null && NativeLibLoader.isLoaded() && !GeneralConfig.USE_COMPATIBILITY_RENDERER.get() && GeneralConfig.USE_GPU_RENDERER.get()) {
-
-            if(!GpuCapability.isAvailable())
-            {
-                ChatLogger.INSTANCE.logFormatted("Disabled GPU renderer for: " + GpuCapability.getReason());
-                GeneralConfig.USE_GPU_RENDERER.set(false);
-                return;
-            }
-
+        if (textureLocation != null && NativeLibLoader.isLoaded() && !isCompatMode && !isPreview
+                && GeneralConfig.USE_GPU_RENDERER.get() && GpuCapability.isAvailable()) {
             if (OculusCompat.isShaderPackInUse() && !isPreview) {
                 if (IrisRenderPath.tryRender(model, pose, boneParams, renderPartMask, packedLight, packedOverlay, red, green, blue, alpha, textureLocation)) {
                     return;

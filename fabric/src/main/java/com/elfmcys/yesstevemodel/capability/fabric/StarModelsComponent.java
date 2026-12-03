@@ -1,9 +1,9 @@
 package com.elfmcys.yesstevemodel.capability.fabric;
 
 import com.elfmcys.yesstevemodel.capability.StarModelsCapability;
-import com.mojang.serialization.Codec;
-import net.minecraft.world.level.storage.ValueInput;
-import net.minecraft.world.level.storage.ValueOutput;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
 import org.ladysnake.cca.api.v3.component.Component;
 
 public final class StarModelsComponent implements Component {
@@ -15,16 +15,12 @@ public final class StarModelsComponent implements Component {
     }
 
     @Override
-    public void readData(ValueInput input) {
-        capability.clear();
-        input.listOrEmpty("StarModels", Codec.STRING).stream().forEach(capability::addModel);
+    public void readFromNbt(CompoundTag tag, HolderLookup.Provider registries) {
+        capability.deserializeNBT(tag.getList("StarModels", Tag.TAG_STRING));
     }
 
     @Override
-    public void writeData(ValueOutput output) {
-        ValueOutput.TypedOutputList<String> list = output.list("StarModels", Codec.STRING);
-        for (String s : capability.getStarModels()) {
-            list.add(s);
-        }
+    public void writeToNbt(CompoundTag tag, HolderLookup.Provider registries) {
+        tag.put("StarModels", capability.serializeNBT());
     }
 }

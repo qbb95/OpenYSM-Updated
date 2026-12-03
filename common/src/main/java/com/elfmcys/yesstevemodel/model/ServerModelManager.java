@@ -1014,7 +1014,7 @@ public final class ServerModelManager {
             LinkedHashSet<String> priorityModelIds = new LinkedHashSet<>();
             ModelInfoCapability.get(serverPlayer).map(ModelInfoCapability::getModelId).ifPresent(priorityModelIds::add);
             priorityModelIds.addAll(Arrays.asList(collectPlayerModelIds(arrayList.stream().map(it.unimi.dsi.fastutil.Pair::second).toList())));
-            nativeSyncModels(new UUID[]{serverPlayer.getUUID()}, new String[]{serverPlayer.getGameProfile().name()}, priorityModelIds.toArray(new String[0]), consumer);
+            nativeSyncModels(new UUID[]{serverPlayer.getUUID()}, new String[]{serverPlayer.getGameProfile().getName()}, priorityModelIds.toArray(new String[0]), consumer);
         });
     }
 
@@ -1032,7 +1032,7 @@ public final class ServerModelManager {
                 for (ServerPlayer value : players) {
                     validatePlayerModel(value);
                 }
-                nativeSyncModels(players.stream().filter(NetworkHandler::isPlayerConnected).map((player) -> player.getUUID()).toArray(i -> new UUID[i]), players.stream().filter(NetworkHandler::isPlayerConnected).map(serverPlayer -> serverPlayer.getGameProfile().name()).toArray(i2 -> new String[i2]), collectPlayerModelIds(players), consumer2);
+                nativeSyncModels(players.stream().filter(NetworkHandler::isPlayerConnected).map((player) -> player.getUUID()).toArray(i -> new UUID[i]), players.stream().filter(NetworkHandler::isPlayerConnected).map(serverPlayer -> serverPlayer.getGameProfile().getName()).toArray(i2 -> new String[i2]), collectPlayerModelIds(players), consumer2);
             });
         };
         return nativeLoadModels(action);
@@ -1123,11 +1123,16 @@ public final class ServerModelManager {
                 }
             } else {
                 try {
-                    connection.send((Packet<?>) obj, (io.netty.channel.ChannelFutureListener) future -> {
-                        if (future.isSuccess()) {
+                    connection.send((Packet<?>) obj, new PacketSendListener() {
+                        @Override
+                        public void onSuccess() {
                             atomicInteger.set(1);
-                        } else {
+                        }
+
+                        @Override
+                        public Packet<?> onFailure() {
                             atomicInteger.set(-1);
+                            return null;
                         }
                     });
                     while (atomicInteger.get() == 0) {

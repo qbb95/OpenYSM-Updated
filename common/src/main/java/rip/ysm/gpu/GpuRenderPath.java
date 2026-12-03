@@ -1,25 +1,13 @@
 package rip.ysm.gpu;
 
 import com.elfmcys.yesstevemodel.geckolib3.geo.render.built.GeoModel;
-import com.elfmcys.yesstevemodel.mixin.client.GlBufferAccessor;
-import com.mojang.blaze3d.buffers.GpuBufferSlice;
-import com.mojang.blaze3d.opengl.DirectStateAccess;
-import com.mojang.blaze3d.opengl.GlBuffer;
-import com.mojang.blaze3d.opengl.GlDevice;
-import com.mojang.blaze3d.opengl.GlSampler;
-import com.mojang.blaze3d.opengl.GlStateManager;
-import com.mojang.blaze3d.opengl.GlTexture;
-import com.mojang.blaze3d.opengl.GlTextureView;
-import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.textures.FilterMode;
-import com.mojang.blaze3d.textures.GpuTexture;
-import com.mojang.blaze3d.textures.GpuTextureView;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.texture.AbstractTexture;
-import net.minecraft.resources.Identifier;
-import org.joml.Matrix3f;
+import net.minecraft.client.renderer.GameRenderer;
+import net.minecraft.client.renderer.ShaderInstance;
+import net.minecraft.resources.ResourceLocation;
 import org.joml.Matrix4f;
 import org.lwjgl.opengl.*;
 
@@ -32,6 +20,9 @@ public final class GpuRenderPath {
     private static final float[] rootPoseScratch = new float[16];
     private static final float[] rootNormalScratch = new float[9];
     private static final float[] modelViewScratch = new float[16];
+    private static final float[] projectionScratch = new float[16];
+    private static final int[] savedTextures = new int[3];
+    private static final int[] savedSamplers = new int[3];
     private static final ConcurrentHashMap<Long, GpuMesh> meshMap = new ConcurrentHashMap<>();
     private static final AtomicLong ref = new AtomicLong(1);
     private static final Matrix4f pivotAbsScratchMat = new Matrix4f();
@@ -46,157 +37,124 @@ public final class GpuRenderPath {
             int packedLight,
             int packedOverlay,
             float r, float g, float b, float a,
-            Identifier textureLocation
+            ResourceLocation textureLocation
     ) {
         if (!GpuCapability.isAvailable()) return false;
         if (!BoneSkinShader.ensureCompiled()) return false;
         if (model.bakedBones == null || model.bakedBones.isEmpty()) return false;
 
-        if (model.gpuMeshHandle == 0) {
-            GpuMesh mesh = GpuMeshBuilder.build(model);
-            if (mesh == null) return false;
-            model.gpuMeshHandle = encodeMeshRef(mesh);
+        ShaderInstance lightingShader = GameRenderer.getRendertypeEntityCutoutShader();
+        if (lightingShader == null || lightingShader.LIGHT0_DIRECTION == null || lightingShader.LIGHT1_DIRECTION == null) {
+            return false;
         }
-        GpuMesh mesh = decodeMeshRef(model.gpuMeshHandle);
+        RenderSystem.setupShaderLights(lightingShader);
+
+        GpuMesh mesh = getOrBuildMesh(model);
         if (mesh == null) return false;
 
-        Minecraft mc = Minecraft.getInstance();
-        Matrix4f rootPose = pose.pose();
-        Matrix3f rootNormal = pose.normal();
-
-        rootPose.get(rootPoseScratch);
-        rootNormal.get(rootNormalScratch);
+        pose.pose().get(rootPoseScratch);
+        pose.normal().get(rootNormalScratch);
         RenderSystem.getModelViewMatrix().get(modelViewScratch);
+        RenderSystem.getProjectionMatrix().get(projectionScratch);
 
         ByteBuffer boneBuf = mesh.perFrameBoneBuffer;
         boneBuf.clear();
-
         updatePivotAbsStateBuffer(model, boneParams, stateBuffer);
-
         GeoModel.nComputeBoneMatrices(mesh.pointer, rootPoseScratch, rootNormalScratch, boneParams, packedLight, boneBuf);
         boneBuf.position(0);
         boneBuf.limit(mesh.boneCount * 144);
 
-        int savedProgram = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
-        int savedFbo = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
-
-        GpuTextureView targetColorView;
-        GpuTextureView targetDepthView;
-        int targetWidth;
-        int targetHeight;
-        if (RenderSystem.outputColorTextureOverride != null && RenderSystem.outputDepthTextureOverride != null) {
-            targetColorView = RenderSystem.outputColorTextureOverride;
-            targetDepthView = RenderSystem.outputDepthTextureOverride;
-            targetWidth = targetColorView.getWidth(0);
-            targetHeight = targetColorView.getHeight(0);
-        } else {
-            RenderTarget mainTarget = mc.getMainRenderTarget();
-            targetColorView = mainTarget.getColorTextureView();
-            targetDepthView = mainTarget.getDepthTextureView();
-            targetWidth = mainTarget.width;
-            targetHeight = mainTarget.height;
-        }
-        if (!(targetColorView instanceof GlTextureView glTargetColorView)) return false;
-        if (!(targetDepthView instanceof GlTextureView glTargetDepthView)) return false;
-        DirectStateAccess dsa = ((GlDevice) RenderSystem.getDevice()).directStateAccess();
-        int targetFbo = glTargetColorView.getFbo(dsa, glTargetDepthView.texture());
-        GlStateManager._glBindFramebuffer(GL30.GL_FRAMEBUFFER, targetFbo);
-        GlStateManager._viewport(0, 0, targetWidth, targetHeight);
-
-        GlStateManager._disableCull();
-        GlStateManager._enableDepthTest();
-        GlStateManager._depthFunc(GL11.GL_LEQUAL);
-        GlStateManager._depthMask(true);
-        GlStateManager._disableBlend();
-
-        AbstractTexture modelTex = mc.getTextureManager().getTexture(textureLocation);
-        GpuTexture modelGpuTex = modelTex.getTexture();
-        if (!(modelGpuTex instanceof GlTexture glModelTex)) return false;
-        int modelTexId = glModelTex.glId();
-
-        GpuTextureView lightView = mc.gameRenderer.lightTexture().getTextureView();
-        if (!(lightView instanceof GlTextureView glLightView)) return false;
-        int lightTexId = glLightView.texture().glId();
-
-        GpuTextureView overlayView = mc.gameRenderer.overlayTexture().getTextureView();
-        if (!(overlayView instanceof GlTextureView glOverlayView)) return false;
-        int overlayTexId = glOverlayView.texture().glId();
-
-        int nearestSamplerId = ((GlSampler) RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST)).getId();
-        int linearSamplerId = ((GlSampler) RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR)).getId();
-
-        GlStateManager._activeTexture(GL13.GL_TEXTURE0 + 2);
-        GL33C.glBindSampler(2, linearSamplerId);
-        GlStateManager._bindTexture(lightTexId);
-
-        GlStateManager._activeTexture(GL13.GL_TEXTURE0 + 1);
-        GL33C.glBindSampler(1, nearestSamplerId);
-        GlStateManager._bindTexture(overlayTexId);
-
-        GlStateManager._activeTexture(GL13.GL_TEXTURE0);
-        GL33C.glBindSampler(0, nearestSamplerId);
-        GlStateManager._bindTexture(modelTexId);
-
-        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, mesh.boneSsbo);
-        GL15.glBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER, 0L, boneBuf);
-        GL43.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, BoneSkinShader.ssbo, mesh.boneSsbo);
-
-        GlStateManager._glUseProgram(BoneSkinShader.program());
-        if (BoneSkinShader.locModelView() >= 0) GL20.glUniformMatrix4fv(BoneSkinShader.locModelView(), false, modelViewScratch);
-        if (BoneSkinShader.locColor() >= 0) GL20.glUniform4f(BoneSkinShader.locColor(), r, g, b, a);
-        if (BoneSkinShader.locOverlay() >= 0) GL20.glUniform1i(BoneSkinShader.locOverlay(), packedOverlay);
-        if (BoneSkinShader.locFogStart() >= 0) GL20.glUniform1f(BoneSkinShader.locFogStart(), 0.0f);
-        if (BoneSkinShader.locFogEnd() >= 0) GL20.glUniform1f(BoneSkinShader.locFogEnd(), Float.MAX_VALUE);
-        if (BoneSkinShader.locFogColor() >= 0) GL20.glUniform4f(BoneSkinShader.locFogColor(), 0.0f, 0.0f, 0.0f, 0.0f);
-        if (BoneSkinShader.locFogShape() >= 0) GL20.glUniform1i(BoneSkinShader.locFogShape(), 0);
-
-        GpuBufferSlice lightsSlice = RenderSystem.getShaderLights();
-        if (lightsSlice != null && lightsSlice.buffer() instanceof GlBuffer glLightsBuf) {
-            int lightsHandle = ((GlBufferAccessor) glLightsBuf).ysm$getHandle();
-            GL30.glBindBufferRange(GL31.GL_UNIFORM_BUFFER, BoneSkinShader.lightUboBinding, lightsHandle, lightsSlice.offset(), lightsSlice.length());
-        }
-
-        GpuBufferSlice projSlice = RenderSystem.getProjectionMatrixBuffer();
-        if (projSlice != null && projSlice.buffer() instanceof GlBuffer glProjBuf) {
-            int projHandle = ((GlBufferAccessor) glProjBuf).ysm$getHandle();
-            GL30.glBindBufferRange(GL31.GL_UNIFORM_BUFFER, BoneSkinShader.projUboBinding, projHandle, projSlice.offset(), projSlice.length());
-        }
-
-        GlStateManager._glBindVertexArray(mesh.vao);
-
-        int offsetBytes = mesh.indexOffsetBytes(renderPartMask);
         int drawCount = mesh.indexDrawCount(renderPartMask);
-        if (drawCount > 0) {
-            if (BoneSkinShader.locAlphaMode() >= 0) GL20.glUniform1i(BoneSkinShader.locAlphaMode(), 1);
+        if (drawCount <= 0) return true;
+
+        // 1.21.1 binds the destination framebuffer and viewport before issuing draws.
+        // Keep the caller's target, including any model-preview or mod-owned target.
+        Minecraft mc = Minecraft.getInstance();
+        ShaderUtil.DrawState drawState = new ShaderUtil.DrawState();
+        int savedDepthFunc = GL11.glGetInteger(GL11.GL_DEPTH_FUNC);
+        boolean savedDepthMask = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
+        int savedSsbo = GL11.glGetInteger(GL43.GL_SHADER_STORAGE_BUFFER_BINDING);
+        int savedBoneSsbo = GL30.glGetIntegeri(GL43.GL_SHADER_STORAGE_BUFFER_BINDING, BoneSkinShader.ssbo);
+        long savedBoneStart = GL32.glGetInteger64i(GL43.GL_SHADER_STORAGE_BUFFER_START, BoneSkinShader.ssbo);
+        long savedBoneSize = GL32.glGetInteger64i(GL43.GL_SHADER_STORAGE_BUFFER_SIZE, BoneSkinShader.ssbo);
+        int savedActiveTexture = GlStateManager._getActiveTexture();
+        int savedOverlay = RenderSystem.getShaderTexture(1);
+        int savedLight = RenderSystem.getShaderTexture(2);
+        for (int unit = 0; unit < savedTextures.length; unit++) {
+            GlStateManager._activeTexture(GL13.GL_TEXTURE0 + unit);
+            savedTextures[unit] = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+            savedSamplers[unit] = GL30.glGetIntegeri(GL33.GL_SAMPLER_BINDING, unit);
+        }
+
+        try {
+            mc.gameRenderer.lightTexture().turnOnLightLayer();
+            mc.gameRenderer.overlayTexture().setupOverlayColor();
+            int lightTexId = RenderSystem.getShaderTexture(2);
+            int overlayTexId = RenderSystem.getShaderTexture(1);
+            GlStateManager._activeTexture(GL13.GL_TEXTURE0);
+            int modelTexId = mc.getTextureManager().getTexture(textureLocation).getId();
+            if (modelTexId <= 0 || lightTexId <= 0 || overlayTexId <= 0) return false;
+            bindTexture(2, lightTexId);
+            bindTexture(1, overlayTexId);
+            bindTexture(0, modelTexId);
+
+            GlStateManager._disableCull();
+            GlStateManager._enableDepthTest();
+            GlStateManager._depthFunc(GL11.GL_LEQUAL);
+            GlStateManager._depthMask(true);
+            GlStateManager._disableBlend();
+
+            GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, mesh.boneSsbo);
+            GL15.glBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER, 0L, boneBuf);
+            GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, BoneSkinShader.ssbo, mesh.boneSsbo);
+
+            GlStateManager._glUseProgram(BoneSkinShader.program());
+            GL20.glUniformMatrix4fv(BoneSkinShader.locProj(), false, projectionScratch);
+            GL20.glUniformMatrix4fv(BoneSkinShader.locModelView(), false, modelViewScratch);
+            GL20.glUniform3fv(BoneSkinShader.locLight0(), lightingShader.LIGHT0_DIRECTION.getFloatBuffer());
+            GL20.glUniform3fv(BoneSkinShader.locLight1(), lightingShader.LIGHT1_DIRECTION.getFloatBuffer());
+            GL20.glUniform4f(BoneSkinShader.locColor(), r, g, b, a);
+            GL20.glUniform1i(BoneSkinShader.locOverlay(), packedOverlay);
+            GL20.glUniform1f(BoneSkinShader.locFogStart(), RenderSystem.getShaderFogStart());
+            GL20.glUniform1f(BoneSkinShader.locFogEnd(), RenderSystem.getShaderFogEnd());
+            GL20.glUniform4fv(BoneSkinShader.locFogColor(), RenderSystem.getShaderFogColor());
+            GL20.glUniform1i(BoneSkinShader.locFogShape(), RenderSystem.getShaderFogShape().getIndex());
+
+            GlStateManager._glBindVertexArray(mesh.vao);
+            int offsetBytes = mesh.indexOffsetBytes(renderPartMask);
+            GL20.glUniform1i(BoneSkinShader.locAlphaMode(), 1);
             GL11.glDrawElements(GL11.GL_TRIANGLES, drawCount, GL11.GL_UNSIGNED_INT, offsetBytes);
 
             GlStateManager._enableBlend();
             GlStateManager._blendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
-            if (BoneSkinShader.locAlphaMode() >= 0) GL20.glUniform1i(BoneSkinShader.locAlphaMode(), 2);
+            GL20.glUniform1i(BoneSkinShader.locAlphaMode(), 2);
             GL11.glDrawElements(GL11.GL_TRIANGLES, drawCount, GL11.GL_UNSIGNED_INT, offsetBytes);
-            GlStateManager._disableBlend();
+            return true;
+        } finally {
+            if (savedBoneSsbo != 0 && savedBoneSize > 0) {
+                GL30.glBindBufferRange(GL43.GL_SHADER_STORAGE_BUFFER, BoneSkinShader.ssbo, savedBoneSsbo, savedBoneStart, savedBoneSize);
+            } else {
+                GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, BoneSkinShader.ssbo, savedBoneSsbo);
+            }
+            GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, savedSsbo);
+            RenderSystem.setShaderTexture(1, savedOverlay);
+            RenderSystem.setShaderTexture(2, savedLight);
+            for (int unit = 0; unit < savedTextures.length; unit++) {
+                GlStateManager._activeTexture(GL13.GL_TEXTURE0 + unit);
+                GL33.glBindSampler(unit, savedSamplers[unit]);
+                GlStateManager._bindTexture(savedTextures[unit]);
+            }
+            GlStateManager._activeTexture(savedActiveTexture);
+            GlStateManager._depthFunc(savedDepthFunc);
+            GlStateManager._depthMask(savedDepthMask);
+            drawState.restore();
         }
+    }
 
-        GL43.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, BoneSkinShader.ssbo, 0);
-        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
-        GL30.glBindBufferBase(GL31.GL_UNIFORM_BUFFER, BoneSkinShader.lightUboBinding, 0);
-        GL30.glBindBufferBase(GL31.GL_UNIFORM_BUFFER, BoneSkinShader.projUboBinding, 0);
-        GlStateManager._glUseProgram(savedProgram);
-
-        GlStateManager._glBindVertexArray(0);
-
-        GlStateManager._activeTexture(GL13.GL_TEXTURE0 + 2);
-        GL33C.glBindSampler(2, 0);
-        GlStateManager._bindTexture(0);
-        GlStateManager._activeTexture(GL13.GL_TEXTURE0 + 1);
-        GL33C.glBindSampler(1, 0);
-        GlStateManager._bindTexture(0);
-        GlStateManager._activeTexture(GL13.GL_TEXTURE0);
-        GL33C.glBindSampler(0, 0);
-
-        GlStateManager._glBindFramebuffer(GL30.GL_FRAMEBUFFER, savedFbo);
-
-        return true;
+    private static void bindTexture(int unit, int id) {
+        GlStateManager._activeTexture(GL13.GL_TEXTURE0 + unit);
+        GL33.glBindSampler(unit, 0);
+        GlStateManager._bindTexture(id);
     }
 
     public static void disposeMesh(GeoModel model) {

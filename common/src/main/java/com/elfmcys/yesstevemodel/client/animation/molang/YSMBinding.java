@@ -29,18 +29,18 @@ import net.minecraft.core.Holder;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.ComponentUtils;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.*;
 import net.minecraft.world.entity.ai.attributes.Attributes;
-import net.minecraft.world.entity.animal.parrot.Parrot;
+import net.minecraft.world.entity.animal.Parrot;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.entity.projectile.arrow.Arrow;
+import net.minecraft.world.entity.projectile.Arrow;
 import net.minecraft.world.entity.projectile.FishingHook;
-import net.minecraft.world.entity.projectile.arrow.SpectralArrow;
-import net.minecraft.world.entity.projectile.throwableitemprojectile.ThrowableItemProjectile;
+import net.minecraft.world.entity.projectile.SpectralArrow;
+import net.minecraft.world.entity.projectile.ThrowableItemProjectile;
 import net.minecraft.world.item.CrossbowItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -85,7 +85,7 @@ public class YSMBinding extends ContextBinding {
         var("head_pitch", ctx -> ctx.data().headPitch);
 
         var("weather", ctx -> getWeather(ctx.level()));
-        var("dimension_name", ctx -> ctx.level().dimension().identifier().toString());
+        var("dimension_name", ctx -> ctx.level().dimension().location().toString());
         var("fps", ctx -> Minecraft.getInstance().getFps());
         var("time_delta", ctx -> ctx.geoInstance().getPositionTracker().getTimeDelta() / 20.0f);
         entityVar("ground_speed2", YSMBinding::getGroundSpeed2);
@@ -163,9 +163,9 @@ public class YSMBinding extends ContextBinding {
         playerEntityVar("nametag_distance", ctx -> ForgeAttributes.getValue(ctx.entity(), ForgeAttributes.nametagDistance(), 64.0D));
         playerEntityVar("in_shield_block_cooldown", YSMBinding::isInShieldBlockCooldown);
 
-        clientPlayerEntityVar("elytra_rot_x", ctx -> Math.toDegrees(ctx.entity().elytraAnimationState.getRotX(ctx.animationEvent().getFrameTime())));
-        clientPlayerEntityVar("elytra_rot_y", ctx -> Math.toDegrees(ctx.entity().elytraAnimationState.getRotY(ctx.animationEvent().getFrameTime())));
-        clientPlayerEntityVar("elytra_rot_z", ctx -> Math.toDegrees(ctx.entity().elytraAnimationState.getRotZ(ctx.animationEvent().getFrameTime())));
+        clientPlayerEntityVar("elytra_rot_x", ctx -> Math.toDegrees(ctx.entity().elytraRotX));
+        clientPlayerEntityVar("elytra_rot_y", ctx -> Math.toDegrees(ctx.entity().elytraRotY));
+        clientPlayerEntityVar("elytra_rot_z", ctx -> Math.toDegrees(ctx.entity().elytraRotZ));
 
         localPlayerEntityVar("hit_target_id", YSMBinding::getHitTargetId);
         localPlayerEntityVar("hit_target_type", YSMBinding::getHitTargetType);
@@ -204,14 +204,14 @@ public class YSMBinding extends ContextBinding {
             if (blockHitResult.getType() == HitResult.Type.MISS || (clientLevel = Minecraft.getInstance().level) == null) {
                 return StringPool.EMPTY;
             }
-            Identifier key = BuiltInRegistries.BLOCK.getKey(clientLevel.getBlockState(blockHitResult.getBlockPos()).getBlock());
+            ResourceLocation key = BuiltInRegistries.BLOCK.getKey(clientLevel.getBlockState(blockHitResult.getBlockPos()).getBlock());
             if (key != null) {
                 return key.toString();
             }
             return StringPool.EMPTY;
         }
         if (hitResult instanceof EntityHitResult) {
-            Identifier key2 = BuiltInRegistries.ENTITY_TYPE.getKey(((EntityHitResult) hitResult).getEntity().getType());
+            ResourceLocation key2 = BuiltInRegistries.ENTITY_TYPE.getKey(((EntityHitResult) hitResult).getEntity().getType());
             if (key2 != null) {
                 return key2.toString();
             }
@@ -235,7 +235,7 @@ public class YSMBinding extends ContextBinding {
     }
 
     private static String getHookedEntityType(IContext<FishingHook> context) {
-        Identifier key;
+        ResourceLocation key;
         Entity entity = ((FishingHookAccessor) context.entity()).getHookedIn();
         if (entity != null && (key = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType())) != null) {
             return key.toString();
@@ -246,7 +246,7 @@ public class YSMBinding extends ContextBinding {
     private static String getThrowableItemId(IContext<ThrowableItemProjectile> context) {
         ThrowableItemProjectile throwableItemProjectile = context.entity();
         if (throwableItemProjectile instanceof ThrowableItemProjectileAccessor) {
-            Identifier key = BuiltInRegistries.ITEM.getKey(((ThrowableItemProjectileAccessor) throwableItemProjectile).invokeGetDefaultItem());
+            ResourceLocation key = BuiltInRegistries.ITEM.getKey(((ThrowableItemProjectileAccessor) throwableItemProjectile).invokeGetDefaultItem());
             if (key != null) {
                 return key.toString();
             }
@@ -317,7 +317,7 @@ public class YSMBinding extends ContextBinding {
         if (livingEntityMo327xaffeef43 instanceof Player) {
             return "player";
         }
-        Identifier key = BuiltInRegistries.ENTITY_TYPE.getKey(livingEntityMo327xaffeef43.getType());
+        ResourceLocation key = BuiltInRegistries.ENTITY_TYPE.getKey(livingEntityMo327xaffeef43.getType());
         if (key == null) {
             return StringPool.EMPTY;
         }
@@ -376,22 +376,15 @@ public class YSMBinding extends ContextBinding {
     }
 
     private static Object dumpEffects(IContext<Entity> context) {
-        Collection<MobEffectInstance> activeEffects;
+        Iterable<MobEffectInstance> activeEffects;
         if (!context.isDebugMode()) {
             return null;
         }
-        if (context.entity() instanceof Arrow) {
-            PotionContents potionContents = ((Arrow) context.entity()).getPickupItemStackOrigin().getOrDefault(DataComponents.POTION_CONTENTS, PotionContents.EMPTY);
-            activeEffects = new ArrayList<>();
-
-            Iterable<MobEffectInstance> it = potionContents.getAllEffects();
-
-            while (it.iterator().hasNext()) {
-                MobEffectInstance next = it.iterator().next();
-                activeEffects.add(next);
-            }
-        } else if (context.entity() instanceof LivingEntity) {
-            activeEffects = ((LivingEntity) context.entity()).getActiveEffects();
+        if (context.entity() instanceof Arrow arrow) {
+            PotionContents potionContents = arrow.getPickupItemStackOrigin().getOrDefault(DataComponents.POTION_CONTENTS, PotionContents.EMPTY);
+            activeEffects = potionContents.getAllEffects();
+        } else if (context.entity() instanceof LivingEntity living) {
+            activeEffects = living.getActiveEffects();
         } else {
             return null;
         }
@@ -407,7 +400,7 @@ public class YSMBinding extends ContextBinding {
         }
         Holder<Biome> biome = context.entity().level().getBiome(context.entity().blockPosition());
         biome.unwrapKey().ifPresent(resourceKey -> {
-            context.logWarningComponent(Component.literal("Name ").append(ComponentUtils.copyOnClickText(resourceKey.identifier().toString())));
+            context.logWarningComponent(Component.literal("Name ").append(ComponentUtils.copyOnClickText(resourceKey.location().toString())));
         });
         biome.tags().forEach(tagKey -> {
             context.logWarningComponent(Component.literal("Tag ").append(ComponentUtils.copyOnClickText(tagKey.location().toString())));
@@ -421,15 +414,22 @@ public class YSMBinding extends ContextBinding {
     }
 
     public static String getShoulderParrotVariant(Player player, boolean leftShoulder) {
-        if (!(player instanceof net.minecraft.client.player.AbstractClientPlayer acp)) {
+        CompoundTag shoulderEntity = getShoulderEntity(player, leftShoulder);
+        if (!isShoulderParrot(shoulderEntity)) {
             return "empty";
         }
-        Parrot.Variant variant = acp.getParrotVariantOnShoulder(leftShoulder);
-        return variant == null ? "empty" : variant.name().toLowerCase(Locale.ENGLISH);
+        return Parrot.Variant.byId(shoulderEntity.getInt("Variant")).name().toLowerCase(Locale.ENGLISH);
     }
 
     private static boolean hasShoulderParrot(Player player, boolean leftShoulder) {
-        return player instanceof net.minecraft.client.player.AbstractClientPlayer acp
-                && acp.getParrotVariantOnShoulder(leftShoulder) != null;
+        return isShoulderParrot(getShoulderEntity(player, leftShoulder));
+    }
+
+    private static CompoundTag getShoulderEntity(Player player, boolean leftShoulder) {
+        return leftShoulder ? player.getShoulderEntityLeft() : player.getShoulderEntityRight();
+    }
+
+    private static boolean isShoulderParrot(CompoundTag shoulderEntity) {
+        return EntityType.byString(shoulderEntity.getString("id")).orElse(null) == EntityType.PARROT;
     }
 }

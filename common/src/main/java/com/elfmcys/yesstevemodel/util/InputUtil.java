@@ -2,12 +2,11 @@ package com.elfmcys.yesstevemodel.util;
 
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.input.KeyEvent;
 import rip.ysm.api.client.KeyMappingFactory;
 
 public class InputUtil {
-    public static boolean isKeyPressed(KeyEvent event, KeyMapping keyMapping) {
-        return KeyMappingFactory.isActiveAndMatches(keyMapping, event);
+    public static boolean isKeyPressed(int keyCode, int scanCode, KeyMapping keyMapping) {
+        return KeyMappingFactory.isActiveAndMatches(keyMapping, keyCode, scanCode);
     }
 
     public static boolean isPlayerReady() {

@@ -18,7 +18,7 @@ import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.texture.OverlayTexture;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Player;
 
@@ -62,7 +62,7 @@ public class RenderFirstPlayerBackground {
             if (result.isFalse()) {
                 return;
             }
-            Identifier resourceLocationB_ = cap.getTextureLocation();
+            ResourceLocation resourceLocationB_ = cap.getTextureLocation();
             int textureIndex = cap.getTextureIndex();
             VertexConsumer buffer = multiBufferSource.getBuffer(CustomEntityTranslucentRenderType.get(resourceLocationB_));
             if (instance != null) {
@@ -78,9 +78,8 @@ public class RenderFirstPlayerBackground {
     }
 
     private static void applyHandTransform(PoseStack poseStack, float partialTick, Player player) {
-        AbstractClientPlayer ap = (AbstractClientPlayer) player;
-        float walkPhase = ap.avatarState().getBackwardsInterpolatedWalkDistance(partialTick);
-        float fLerp = ap.avatarState().getInterpolatedBob(partialTick);
+        float walkPhase = -(player.walkDist + (player.walkDist - player.walkDistO) * partialTick);
+        float fLerp = Mth.lerp(partialTick, player.oBob, player.bob);
         poseStack.translate((-Mth.sin(walkPhase * 3.1415927f)) * fLerp * 0.5f, Math.abs(Mth.cos(walkPhase * 3.1415927f) * fLerp), 0.0d);
         poseStack.mulPose(Axis.ZN.rotationDegrees(Mth.sin(walkPhase * 3.1415927f) * fLerp * 3.0f));
         poseStack.mulPose(Axis.XN.rotationDegrees(Math.abs(Mth.cos((walkPhase * 3.1415927f) - 0.2f) * fLerp) * 5.0f));

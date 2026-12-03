@@ -3,6 +3,7 @@ package com.elfmcys.yesstevemodel.capability;
 import dev.architectury.injectables.annotations.ExpectPlatform;
 import it.unimi.dsi.fastutil.objects.Object2FloatOpenHashMap;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.world.entity.Entity;
 
 import java.util.Optional;
@@ -57,12 +58,13 @@ public class VehicleModelCapability {
     }
 
     public void deserializeNBT(CompoundTag compoundTag) {
-        this.ownerModelId = compoundTag.getStringOr("owner_model_id", "default");
-        this.initialized = compoundTag.getBooleanOr("initialized", false);
+        this.ownerModelId = compoundTag.contains("owner_model_id", Tag.TAG_STRING)
+                ? compoundTag.getString("owner_model_id") : "default";
+        this.initialized = compoundTag.getBoolean("initialized");
         this.molangVars.clear();
-        CompoundTag compound = compoundTag.getCompoundOrEmpty("molang_vars_server_bound");
-        for (String str : compound.keySet()) {
-            this.molangVars.put(str, compound.getFloatOr(str, 0.0f));
+        CompoundTag compound = compoundTag.getCompound("molang_vars_server_bound");
+        for (String str : compound.getAllKeys()) {
+            this.molangVars.put(str, compound.getFloat(str));
         }
     }
 }

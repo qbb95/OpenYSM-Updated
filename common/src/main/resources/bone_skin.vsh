@@ -1,7 +1,4 @@
 #version 430 core
-#extension GL_ARB_shader_storage_buffer_object : require
-#extension GL_ARB_shading_language_420pack : require
-#extension GL_ARB_explicit_attrib_location : require
 
 layout(location = 0) in vec3 a_position;
 layout(location = 1) in vec2 a_uv;
@@ -25,18 +22,12 @@ layout(std430, binding = 0) readonly buffer BoneBlock {
     BoneData bones[];
 };
 
-layout(std140) uniform ProjectionBlock {
-    mat4 u_proj;
-};
-
+uniform mat4 u_proj;
 uniform mat4 u_modelView;
 uniform vec4 u_color;
 uniform int  u_fogShape;
-
-layout(std140) uniform LightingBlock {
-    vec3 u_light0;
-    vec3 u_light1;
-};
+uniform vec3 u_light0;
+uniform vec3 u_light1;
 
 out vec2  v_uv;
 out vec3  v_normal;

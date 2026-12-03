@@ -29,6 +29,12 @@ import com.elfmcys.yesstevemodel.resource.models.ModelProperties;
 import com.elfmcys.yesstevemodel.util.data.OrderedStringMap;
 import com.google.common.collect.Lists;
 import com.mojang.blaze3d.platform.InputConstants;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.BufferBuilder;
+import com.mojang.blaze3d.vertex.BufferUploader;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import com.mojang.blaze3d.vertex.Tesselator;
+import com.mojang.blaze3d.vertex.VertexFormat;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -37,9 +43,8 @@ import net.minecraft.client.gui.components.Renderable;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.input.KeyEvent;
-import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
@@ -55,6 +60,7 @@ import org.apache.commons.lang3.tuple.MutablePair;
 import org.apache.commons.lang3.tuple.Pair;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.joml.Matrix4f;
 import rip.ysm.api.client.KeyMappingFactory;
 
 import java.util.*;
@@ -336,9 +342,9 @@ public class AnimationRouletteScreen extends Screen {
             }
         }) {
             @Override
-            public void renderContents(GuiGraphics guiGraphics, int mouseX, int mouseY, float partialTick) {
+            public void renderWidget(GuiGraphics guiGraphics, int mouseX, int mouseY, float partialTick) {
                 guiGraphics.fill(getX(), getY(), getX() + getWidth(), getY() + getHeight(), -280804798);
-                super.renderContents(guiGraphics, mouseX, mouseY, partialTick);
+                super.renderWidget(guiGraphics, mouseX, mouseY, partialTick);
             }
         };
         configCheckBox.setStateTriggered(parsedValue > 0.0f);
@@ -379,14 +385,14 @@ public class AnimationRouletteScreen extends Screen {
         } else {
             scrolledMouseY = mouseY + this.configScrollOffset;
         }
-        guiGraphics.pose().pushMatrix();
-        guiGraphics.pose().translate(0.0f, -this.configScrollOffset);
+        guiGraphics.pose().pushPose();
+        guiGraphics.pose().translate(0.0f, -this.configScrollOffset, 0.0f);
         for (Renderable renderable2 : ((ScreenAccessor) this).ysm$getRenderables()) {
             if (renderable2 instanceof ISpecialWidget) {
                 renderable2.render(guiGraphics, mouseX, scrolledMouseY, partialTick);
             }
         }
-        guiGraphics.pose().popMatrix();
+        guiGraphics.pose().popPose();
         guiGraphics.disableScissor();
         renderHoverTooltip(guiGraphics, mouseX, scrolledMouseY);
     }
@@ -395,7 +401,7 @@ public class AnimationRouletteScreen extends Screen {
         if (-1 < this.hoveredIndex && this.hoveredIndex < this.currentProperties.size()) {
             String str = ModelMetadataPresenter.getLocalizedModelString(this.renderContext, "properties.extra_animation.%s.desc".formatted(this.currentProperties.getKeyAt(this.hoveredIndex)), StringPool.EMPTY);
             if (StringUtils.isNotBlank(str)) {
-                guiGraphics.setTooltipForNextFrame(this.font, this.font.split(Component.literal(str), 240), mouseX, mouseY);
+                setTooltipForNextRenderPass(this.font.split(Component.literal(str), 240));
             }
         }
     }
@@ -451,8 +457,7 @@ public class AnimationRouletteScreen extends Screen {
         this.configScrollOffset = Math.min(this.maxConfigScroll, this.configScrollOffset + i);
     }
 
-    public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        int button = event.button();
+    public boolean mouseClicked(double mouseX, double mouseY, int button) {
         if (-1 < this.hoveredIndex && this.hoveredIndex < this.currentProperties.size()) {
             Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0f));
             String str = this.currentProperties.getKeyAt(this.hoveredIndex);
@@ -478,11 +483,8 @@ public class AnimationRouletteScreen extends Screen {
             }
         }
         for (GuiEventListener guiEventListener : children()) {
-            MouseButtonEvent scrolledEvent = event;
-            if (guiEventListener instanceof ISpecialWidget) {
-                scrolledEvent = new MouseButtonEvent(event.x(), event.y() + this.configScrollOffset, event.buttonInfo());
-            }
-            if (guiEventListener.mouseClicked(scrolledEvent, doubleClick)) {
+            double clickY = guiEventListener instanceof ISpecialWidget ? mouseY + this.configScrollOffset : mouseY;
+            if (guiEventListener.mouseClicked(mouseX, clickY, button)) {
                 setFocused(guiEventListener);
                 if (button == 0) {
                     setDragging(true);
@@ -494,12 +496,12 @@ public class AnimationRouletteScreen extends Screen {
         return false;
     }
 
-    public boolean keyPressed(KeyEvent event) {
-        if (KeyMappingFactory.isActiveAndMatches(AnimationRouletteKey.KEY_ROULETTE, event)) {
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (KeyMappingFactory.isActiveAndMatches(AnimationRouletteKey.KEY_ROULETTE, keyCode, scanCode)) {
             onClose();
             return true;
         }
-        return super.keyPressed(event);
+        return super.keyPressed(keyCode, scanCode, modifiers);
     }
 
     private void showConfigGroup(String str) {
@@ -643,22 +645,34 @@ public class AnimationRouletteScreen extends Screen {
         boolean hoveredAny = false;
         boolean hoveredConfig = false;
         int sliceCount = Math.min(8, this.currentProperties.size() - (this.currentNavEntry.getRight().intValue() * 8));
+        if (sliceCount <= 0) return;
+        guiGraphics.flush();
+        Matrix4f matrix = guiGraphics.pose().last().pose();
+        BufferBuilder builder = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
         for (int i = 0; i < sliceCount; i++) {
             float startAngle = ((6.2831855f / 8) * i) + 0.034906585f;
             float endAngle = ((6.2831855f / 8) * (i + 1)) - 0.034906585f;
             int iIntValue = i + (this.currentNavEntry.getRight().intValue() * 8);
             boolean isSubmenu = this.currentProperties.getValueAt(iIntValue).startsWith(SUBMENU_PREFIX);
-            hoveredAny = checkRadialHover(guiGraphics, startAngle, pointerAngle, endAngle, pointerRadius, hoveredAny, isSubmenu, i);
+            hoveredAny = checkRadialHover(builder, matrix, startAngle, pointerAngle, endAngle, pointerRadius, hoveredAny, isSubmenu, i);
             boolean isConfigSliceHovered = startAngle < pointerAngle && pointerAngle < endAngle && 20.0f < pointerRadius && pointerRadius < 50.0f;
             if (isSubmenu) {
                 if (isConfigSliceHovered) {
-                    drawRadialSegment(guiGraphics, 15.0f, 50.0f, startAngle, endAngle, -268382465);
+                    drawRadialSegment(builder, matrix, 15.0f, 50.0f, startAngle, endAngle, -268382465);
                     hoveredConfig = true;
                     this.hoveredConfigIndex = iIntValue;
                 } else {
-                    drawRadialSegment(guiGraphics, 25.0f, 50.0f, startAngle, endAngle, 1879101183);
+                    drawRadialSegment(builder, matrix, 25.0f, 50.0f, startAngle, endAngle, 1879101183);
                 }
             }
+        }
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
+        RenderSystem.setShader(GameRenderer::getPositionColorShader);
+        try {
+            BufferUploader.drawWithShader(builder.buildOrThrow());
+        } finally {
+            RenderSystem.disableBlend();
         }
         if (!hoveredAny) {
             this.hoveredIndex = -1;
@@ -668,7 +682,7 @@ public class AnimationRouletteScreen extends Screen {
         }
     }
 
-    private boolean checkRadialHover(GuiGraphics guiGraphics, float startAngle, float pointerAngle, float endAngle, float pointerRadius, boolean alreadyHovered, boolean isSubmenu, int index) {
+    private boolean checkRadialHover(BufferBuilder builder, Matrix4f matrix, float startAngle, float pointerAngle, float endAngle, float pointerRadius, boolean alreadyHovered, boolean isSubmenu, int index) {
         boolean isHovered = startAngle < pointerAngle && pointerAngle < endAngle && 50.0f < pointerRadius && pointerRadius < 100.0f;
         if (isHovered) {
             alreadyHovered = true;
@@ -676,18 +690,18 @@ public class AnimationRouletteScreen extends Screen {
         }
         if (isHovered && index < this.currentProperties.size()) {
             if (isSubmenu) {
-                drawRadialSegment(guiGraphics, 50.0f, 115.0f, startAngle, endAngle, -251678464);
-                drawRadialSegment(guiGraphics, 25.0f, 50.0f, startAngle, endAngle, -1879048192);
+                drawRadialSegment(builder, matrix, 50.0f, 115.0f, startAngle, endAngle, -251678464);
+                drawRadialSegment(builder, matrix, 25.0f, 50.0f, startAngle, endAngle, -1879048192);
             } else {
-                drawRadialSegment(guiGraphics, 25.0f, 115.0f, startAngle, endAngle, -251678464);
+                drawRadialSegment(builder, matrix, 25.0f, 115.0f, startAngle, endAngle, -251678464);
             }
         } else {
-            drawRadialSegment(guiGraphics, 25.0f, 105.0f, startAngle, endAngle, -1879048192);
+            drawRadialSegment(builder, matrix, 25.0f, 105.0f, startAngle, endAngle, -1879048192);
         }
         return alreadyHovered;
     }
 
-    private void drawRadialSegment(GuiGraphics guiGraphics, float innerRadius, float outerRadius, float startAngle, float endAngle, int color) {
+    private void drawRadialSegment(BufferBuilder builder, Matrix4f matrix, float innerRadius, float outerRadius, float startAngle, float endAngle, int color) {
         float startCos = Mth.cos(startAngle);
         float startSin = Mth.sin(startAngle);
         float endCos = Mth.cos(endAngle);
@@ -700,15 +714,7 @@ public class AnimationRouletteScreen extends Screen {
         float innerEndY = this.centerY + innerRadius * endSin;
         float outerEndX = this.centerX + outerRadius * endCos;
         float outerEndY = this.centerY + outerRadius * endSin;
-        guiGraphics.guiRenderState.submitGuiElement(RadialSliceRenderState.of(
-                guiGraphics.pose(),
-                outerStartX, outerStartY,
-                innerStartX, innerStartY,
-                innerEndX, innerEndY,
-                outerEndX, outerEndY,
-                color,
-                null
-        ));
+        RadialSliceRenderState.appendQuad(builder, matrix, outerStartX, outerStartY, innerStartX, innerStartY, innerEndX, innerEndY, outerEndX, outerEndY, color);
     }
 
 }

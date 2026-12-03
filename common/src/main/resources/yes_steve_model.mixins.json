@@ -9,11 +9,8 @@
   },
   "client": [
     "client.BufferSourceMixin",
-    "client.EntityRenderDispatcherAccessor",
     "client.EntityRenderDispatcherMixin",
-    "client.EntityRendererMixin",
     "client.FishingHookAccessor",
-    "client.GuiEntityRendererMixin",
     "client.InventoryScreenMixin",
     "client.LivingEntityAccessor",
     "client.LivingRendererMixin",
@@ -21,8 +18,7 @@
     "client.PauseScreenMixin",
     "client.ScreenAccessor",
     "client.ThrowableItemProjectileAccessor",
-    "client.WorldRendererMixin",
-    "client.GlBufferAccessor"
+    "client.WorldRendererMixin"
   ],
   "mixins": [
     "AbstractArrowEntityMixin",

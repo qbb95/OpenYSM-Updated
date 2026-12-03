@@ -59,9 +59,8 @@ public class StarModelsCapability {
 
     public void deserializeNBT(ListTag listTag) {
         this.starModels.clear();
-        Iterator it = listTag.iterator();
-        while (it.hasNext()) {
-            this.starModels.add(((Tag) it.next()).asString().orElse(""));
+        for (Tag tag : listTag) {
+            this.starModels.add(tag.getAsString());
         }
     }
 }

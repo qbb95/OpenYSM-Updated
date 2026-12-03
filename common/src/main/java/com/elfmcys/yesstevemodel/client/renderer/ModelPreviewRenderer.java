@@ -2,18 +2,13 @@ package com.elfmcys.yesstevemodel.client.renderer;
 
 import com.elfmcys.yesstevemodel.capability.VehicleCapability;
 import com.elfmcys.yesstevemodel.capability.PlayerCapability;
-import net.minecraft.client.renderer.entity.state.AvatarRenderState;
 import rip.ysm.compat.firstperson.FirstPersonCompat;
 import rip.ysm.compat.oculus.OculusCompat;
 import rip.ysm.compat.touhoulittlemaid.TouhouLittleMaidCompat;
 import com.elfmcys.yesstevemodel.client.animation.AnimationTracker;
-import com.elfmcys.yesstevemodel.client.entity.LivingAnimatable;
-import com.elfmcys.yesstevemodel.geckolib3.core.AnimatableEntity;
 import com.elfmcys.yesstevemodel.geckolib3.core.processor.IBone;
-import com.elfmcys.yesstevemodel.geckolib3.geo.GeoReplacedEntityRenderer;
 import com.elfmcys.yesstevemodel.geckolib3.geo.animated.AnimatedGeoModel;
 import com.elfmcys.yesstevemodel.geckolib3.util.RenderUtils;
-import com.elfmcys.yesstevemodel.client.entity.IPreviewAnimatable;
 import com.elfmcys.yesstevemodel.util.AnimatableCacheUtil;
 import com.mojang.blaze3d.platform.Lighting;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -24,20 +19,16 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
 import net.minecraft.client.renderer.texture.OverlayTexture;
-import net.minecraft.core.NonNullList;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.*;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Blocks;
-import org.joml.Matrix4fStack;
 import org.joml.Quaternionf;
-import org.joml.Vector3f;
 
 import java.util.List;
 import java.util.concurrent.ExecutionException;
 import com.mojang.math.Axis;
-import com.elfmcys.yesstevemodel.client.entity.CustomPlayerEntity;
 import com.elfmcys.yesstevemodel.client.entity.PlayerPreviewEntity;
 
 public final class ModelPreviewRenderer {
@@ -114,470 +105,180 @@ public final class ModelPreviewRenderer {
         }
     }
 
-    // 动画测试界面的模型
-    public static void renderEntityPreview(float x, float y, float scale, float pitch, float yaw, float partialTick, AnimatableEntity animatableEntity, AvatarRenderState state, GeoReplacedEntityRenderer renderer, boolean renderGround) {
+    public static void submitLivingEntityPreview(GuiGraphics graphics, int x0, int y0, int x1, int y1,
+            int displaySize, float partialTick, PlayerPreviewEntity animatable, boolean disablePreviewRotation,
+            boolean hideEquipment) {
+        Player entity = animatable.getEntity();
+        if (entity == null || displaySize <= 0 || x1 <= x0 || y1 <= y0) {
+            return;
+        }
+        graphics.enableScissor(x0, y0, x1, y1);
+        boolean previousPreview = isPreview();
         setPreviewMode(true);
-        LivingEntity livingEntity = (LivingEntity) animatableEntity.getEntity();
-        Matrix4fStack modelViewStack = RenderSystem.getModelViewStack();
-        modelViewStack.pushMatrix();
-        modelViewStack.translate(x, y, 1250.0f);
-        modelViewStack.scale(1.0f, 1.0f, -1.0f);
-
-        PoseStack poseStack = new PoseStack();
-        poseStack.translate(0.0d, 0.0d, 1000.0d);
-        poseStack.scale(scale, scale, scale);
-        poseStack.translate(0.0d, 0.8d, 0.0d);
-
-        Quaternionf rotationZ = Axis.ZP.rotationDegrees(180.0f);
-        Quaternionf rotationX = Axis.XP.rotationDegrees((-10.0f) + pitch);
-        rotationZ.mul(rotationX);
-        poseStack.mulPose(rotationZ);
-
-        float oldBodyRot = livingEntity.yBodyRot;
-        float oldBodyRotO = livingEntity.yBodyRotO;
-        float oldYRot = livingEntity.getYRot();
-        float oldYRotO = livingEntity.yRotO;
-        float oldXRot = livingEntity.getXRot();
-        float oldXRotO = livingEntity.xRotO;
-        float oldHeadRotO = livingEntity.yHeadRotO;
-        float oldHeadRot = livingEntity.yHeadRot;
-        Pose oldPose = livingEntity.getPose();
-        livingEntity.yBodyRot = -yaw;
-        livingEntity.yBodyRotO = -yaw;
-        livingEntity.setYRot(180.0f);
-        livingEntity.yRotO = 180.0f;
-        livingEntity.setXRot(0.0f);
-        livingEntity.xRotO = 0.0f;
-        livingEntity.yHeadRot = -yaw;
-        livingEntity.yHeadRotO = -yaw;
-
-        EntityRenderDispatcher entityRenderDispatcher = Minecraft.getInstance().getEntityRenderDispatcher();
-        rotationX.conjugate();
-        poseStack.mulPose(rotationX);
-        MultiBufferSource.BufferSource bufferSource = Minecraft.getInstance().renderBuffers().bufferSource();
-
-        AnimationTracker animationTracker = ((IPreviewAnimatable) animatableEntity).getAnimationStateMachine();
-        if (animationTracker.isCurrentAnimation("sleep")) {
-            poseStack.mulPose(Axis.YP.rotationDegrees(yaw - 90.0f));
-            poseStack.translate(0.5d, 0.5625d, 0.0d);
-            livingEntity.setPose(Pose.SLEEPING);
-        }
-        if (animationTracker.isCurrentAnimation("swim") || animationTracker.isCurrentAnimation("swim_stand")) {
-            livingEntity.setPose(Pose.SWIMMING);
-        }
-        if (animationTracker.isCurrentAnimation("sneak") || animationTracker.isCurrentAnimation("sneaking")) {
-            livingEntity.setPose(Pose.CROUCHING);
-        }
-        if (animationTracker.isCurrentAnimation("sit")) {
-            poseStack.translate(0.0d, -0.5d, 0.0d);
-        }
-        if (animationTracker.isCurrentAnimation("ride")) {
-            poseStack.translate(0.0d, 0.85d, 0.0d);
-        }
-        if (animationTracker.isCurrentAnimation("ride_pig")) {
-            poseStack.translate(0.0d, 0.3125d, 0.0d);
-        }
-        if (animationTracker.isCurrentAnimation("boat")) {
-            poseStack.translate(0.0d, -0.45d, 0.0d);
-        }
+        EquipmentSlot[] slots = {EquipmentSlot.MAINHAND, EquipmentSlot.OFFHAND, EquipmentSlot.FEET,
+                EquipmentSlot.LEGS, EquipmentSlot.CHEST, EquipmentSlot.HEAD};
+        ItemStack[] savedEquipment = new ItemStack[slots.length];
         try {
-            renderVehicleForAnimation(yaw, animatableEntity, partialTick, poseStack, entityRenderDispatcher, bufferSource);
-            if (animationTracker.isCurrentAnimation("sleep")) {
-                renderBedPreview(scale, pitch, yaw, bufferSource);
+            if (hideEquipment) {
+                for (int i = 0; i < slots.length; i++) {
+                    savedEquipment[i] = entity.getItemBySlot(slots[i]);
+                    setPreviewEquipment(entity, slots[i], ItemStack.EMPTY);
+                }
             }
-            if (renderGround) {
-                renderGroundPreview(scale, pitch, yaw, bufferSource);
+            float scale = displaySize / entity.getScale();
+            float anchorY = (y0 + y1) * 0.5f + scale * entity.getBbHeight() * 0.5f
+                    + (disablePreviewRotation ? 5.5f : 0.0f);
+            float yaw = disablePreviewRotation ? 180.0f : 200.0f;
+            withPreviewPose(graphics, (x0 + x1) * 0.5f, anchorY, scale, disablePreviewRotation ? 0.0f : -10.0f,
+                    () -> withRotation(entity, yaw, yaw, 0.0f, () -> RendererManager.getPlayerRenderer()
+                            .renderEntity(animatable, 0.0f, partialTick, graphics.pose(), graphics.bufferSource(), 15728880)));
+        } finally {
+            for (int i = 0; i < slots.length; i++) {
+                if (savedEquipment[i] != null) {
+                    setPreviewEquipment(entity, slots[i], savedEquipment[i]);
+                }
             }
-            renderer.renderEntity((LivingAnimatable) animatableEntity, state, 0.0f, partialTick, poseStack, bufferSource, 15728880);
-        } catch (ExecutionException e) {
-            throw new RuntimeException(e);
-        }
-
-        livingEntity.yBodyRot = oldBodyRot;
-        livingEntity.yBodyRotO = oldBodyRotO;
-        livingEntity.setYRot(oldYRot);
-        livingEntity.yRotO = oldYRotO;
-        livingEntity.setXRot(oldXRot);
-        livingEntity.xRotO = oldXRotO;
-        livingEntity.yHeadRotO = oldHeadRotO;
-        livingEntity.yHeadRot = oldHeadRot;
-        livingEntity.setPose(oldPose);
-
-        modelViewStack.popMatrix();
-        setPreviewMode(false);
-    }
-
-    private static void renderBedPreview(float scale, float pitch, float yaw, MultiBufferSource.BufferSource bufferSource) {
-        PoseStack poseStack = new PoseStack();
-        poseStack.translate(0.0d, 0.0d, 1000.0d);
-        poseStack.scale(scale, scale, scale);
-        poseStack.translate(0.0d, 0.8d, 0.0d);
-        Quaternionf rotationZ = Axis.ZP.rotationDegrees(180.0f);
-        rotationZ.mul(Axis.XP.rotationDegrees((-10.0f) + pitch));
-        poseStack.mulPose(rotationZ);
-        poseStack.mulPose(Axis.YP.rotationDegrees(yaw + 180.0f));
-        poseStack.translate(-0.5d, 0.0d, 0.5d);
-        Minecraft.getInstance().getBlockRenderer().renderSingleBlock(Blocks.RED_BED.defaultBlockState(), poseStack, bufferSource, 15728880, OverlayTexture.NO_OVERLAY);
-    }
-
-    private static void renderGroundPreview(float scale, float pitch, float yaw, MultiBufferSource.BufferSource bufferSource) {
-        PoseStack poseStack = new PoseStack();
-        poseStack.translate(0.0d, 0.0d, 1000.0d);
-        poseStack.scale(scale, scale, scale);
-        poseStack.translate(0.0d, 0.8d, 0.0d);
-        Quaternionf rotationZ = Axis.ZP.rotationDegrees(180.0f);
-        rotationZ.mul(Axis.XP.rotationDegrees((-10.0f) + pitch));
-        poseStack.mulPose(rotationZ);
-        poseStack.mulPose(Axis.YP.rotationDegrees(yaw));
-        poseStack.translate(-1.5d, -1.0d, -2.5d);
-
-        for (int i = 0; i < 3; i++) {
-            for (int j = 0; j < 3; j++) {
-                poseStack.translate(0.0f, 0.0f, 1.0f);
-                Minecraft.getInstance().getBlockRenderer().renderSingleBlock(Blocks.GRASS_BLOCK.defaultBlockState(), poseStack, bufferSource, 15728880, OverlayTexture.NO_OVERLAY);
-            }
-            poseStack.translate(1.0f, 0.0f, -3.0f);
-        }
-
-        poseStack.translate(-1.0f, 1.0f, 1.0f);
-        Minecraft.getInstance().getBlockRenderer().renderSingleBlock(Blocks.SHORT_GRASS.defaultBlockState(), poseStack, bufferSource, 15728880, OverlayTexture.NO_OVERLAY);
-        poseStack.translate(0.0f, 0.0f, 1.0f);
-        Minecraft.getInstance().getBlockRenderer().renderSingleBlock(Blocks.RED_TULIP.defaultBlockState(), poseStack, bufferSource, 15728880, OverlayTexture.NO_OVERLAY);
-    }
-
-    private static void renderVehicleForAnimation(float yaw, AnimatableEntity animatableEntity, float partialTick, PoseStack poseStack, EntityRenderDispatcher entityRenderDispatcher, MultiBufferSource.BufferSource bufferSource) throws ExecutionException {
-        Entity entity = animatableEntity.getEntity();
-        AnimationTracker animationTracker = ((IPreviewAnimatable) animatableEntity).getAnimationStateMachine();
-
-        if (animationTracker.isCurrentAnimation("ride")) {
-            renderVehicleEntity(yaw, entity, poseStack, entityRenderDispatcher, bufferSource, AnimatableCacheUtil.ENTITIES_CACHE.get(EntityType.getKey(EntityType.HORSE), () -> EntityType.HORSE.create(entity.level(), net.minecraft.world.entity.EntitySpawnReason.LOAD)), partialTick);
-        } else if (animationTracker.isCurrentAnimation("ride_pig")) {
-            renderVehicleEntity(yaw, entity, poseStack, entityRenderDispatcher, bufferSource, AnimatableCacheUtil.ENTITIES_CACHE.get(EntityType.getKey(EntityType.PIG), () -> EntityType.PIG.create(entity.level(), net.minecraft.world.entity.EntitySpawnReason.LOAD)), partialTick);
-        } else if (animationTracker.isCurrentAnimation("boat")) {
-            renderVehicleEntity(yaw, entity, poseStack, entityRenderDispatcher, bufferSource, AnimatableCacheUtil.ENTITIES_CACHE.get(EntityType.getKey(EntityType.OAK_BOAT), () -> EntityType.OAK_BOAT.create(entity.level(), net.minecraft.world.entity.EntitySpawnReason.LOAD)), partialTick);
+            setPreviewMode(previousPreview);
+            graphics.disableScissor();
         }
     }
 
-    private static void renderVehicleEntity(float yaw, Entity riderEntity, PoseStack poseStack, EntityRenderDispatcher entityRenderDispatcher, MultiBufferSource.BufferSource bufferSource, Entity vehicleEntity, float partialTick) {
-        poseStack.pushPose();
-        poseStack.mulPose(Axis.YP.rotationDegrees(yaw));
-        poseStack.popPose();
+    // Preview equipment changes must not trigger Player's equip-game-event / sound path.
+    private static void setPreviewEquipment(Player player, EquipmentSlot slot, ItemStack stack) {
+        var inventory = player.getInventory();
+        switch (slot) {
+            case MAINHAND -> inventory.items.set(inventory.selected, stack);
+            case OFFHAND -> inventory.offhand.set(0, stack);
+            case FEET, LEGS, CHEST, HEAD -> inventory.armor.set(slot.getIndex(), stack);
+            default -> throw new IllegalArgumentException("Unsupported preview equipment slot " + slot);
+        }
     }
 
-    // 模型预览页面
-    public static <T extends Player, TAnimatable extends LivingAnimatable<T>, S extends AvatarRenderState> void renderLivingEntityPreview(float x, float y, float scale, float partialTick, TAnimatable animatable, S state, GeoReplacedEntityRenderer<T, TAnimatable, S> renderer, boolean disablePreviewRotation, boolean hideEquipment) {
-        ItemStack[] savedEquipment;
-        setPreviewMode(true);
-        LivingEntity livingEntity = animatable.getEntity();
-        Matrix4fStack modelViewStack = RenderSystem.getModelViewStack();
-        modelViewStack.pushMatrix();
-        modelViewStack.translate(x, y, 1050.0f);
-        modelViewStack.scale(1.0f, 1.0f, -1.0f);
-
-        PoseStack poseStack = new PoseStack();
-        poseStack.translate(0.0d, disablePreviewRotation ? 5.5d : 0.0d, 1000.0d);
-        poseStack.scale(scale, scale, scale);
-        Quaternionf rotationZ = Axis.ZP.rotationDegrees(180.0f);
-        Quaternionf rotationX = Axis.XP.rotationDegrees(disablePreviewRotation ? 0.0f : -10.0f);
-        rotationZ.mul(rotationX);
-        poseStack.mulPose(rotationZ);
-
-        float oldBodyRot = livingEntity.yBodyRot;
-        float oldBodyRotO = livingEntity.yBodyRotO;
-        float oldYRot = livingEntity.getYRot();
-        float oldYRotO = livingEntity.yRotO;
-        float oldXRot = livingEntity.getXRot();
-        float oldXRotO = livingEntity.xRotO;
-        float oldHeadRotO = livingEntity.yHeadRotO;
-        float oldHeadRot = livingEntity.yHeadRot;
-        if (hideEquipment && (livingEntity instanceof Player player)) {
-            savedEquipment = new ItemStack[EquipmentSlot.values().length];
-            int slotIndex = 0;
-            for (EquipmentSlot equipmentSlot : EquipmentSlot.values()) {
-                savedEquipment[slotIndex] = player.getItemBySlot(equipmentSlot).copy();
-                player.setItemSlot(equipmentSlot, ItemStack.EMPTY);
-                slotIndex++;
-            }
-        } else {
-            savedEquipment = null;
+    public static void submitPlayerOverlay(GuiGraphics graphics, LocalPlayer localPlayer, double x, double y,
+            float scale, float yawOffset, float partialTick) {
+        PlayerCapability capability = PlayerCapability.get(localPlayer).orElse(null);
+        if (capability == null || scale <= 0.0f) {
+            return;
         }
-
-        float previewYaw = disablePreviewRotation ? 180.0f : 200.0f;
-        livingEntity.yBodyRot = previewYaw;
-        livingEntity.yBodyRotO = previewYaw;
-        livingEntity.setYRot(previewYaw);
-        livingEntity.yRotO = previewYaw;
-        livingEntity.setXRot(0.0f);
-        livingEntity.xRotO = 0.0f;
-        livingEntity.yHeadRot = livingEntity.getYRot();
-        livingEntity.yHeadRotO = livingEntity.getYRot();
-
-        Entity vehicle = livingEntity.getVehicle();
-        if (vehicle instanceof LivingEntity) {
-            float vehicleYaw = vehicle.getYRot();
-            poseStack.mulPose(Axis.YP.rotationDegrees(vehicleYaw - previewYaw));
-            livingEntity.yHeadRot = vehicleYaw;
-            livingEntity.yHeadRotO = vehicleYaw;
-        }
-
-        EntityRenderDispatcher entityRenderDispatcher = Minecraft.getInstance().getEntityRenderDispatcher();
-        rotationX.conjugate();
-        poseStack.mulPose(rotationX);
-        MultiBufferSource.BufferSource bufferSource = Minecraft.getInstance().renderBuffers().bufferSource();
-
-        renderer.renderEntity(animatable, state, 0.0f, partialTick, poseStack, bufferSource, 15728880);
-
-        livingEntity.yBodyRot = oldBodyRot;
-        livingEntity.yBodyRotO = oldBodyRotO;
-        livingEntity.setYRot(oldYRot);
-        livingEntity.yRotO = oldYRotO;
-        livingEntity.setXRot(oldXRot);
-        livingEntity.xRotO = oldXRotO;
-        livingEntity.yHeadRotO = oldHeadRotO;
-        livingEntity.yHeadRot = oldHeadRot;
-        if (savedEquipment != null) {
-            Player player = (Player) livingEntity;
-            int slotIndex = 0;
-            for (EquipmentSlot equipmentSlot : EquipmentSlot.values()) {
-                ItemStack itemStack = savedEquipment[slotIndex];
-                player.setItemSlot(equipmentSlot, itemStack);
-                slotIndex++;
-            }
-        }
-
-        modelViewStack.popMatrix();
-        setPreviewMode(false);
-    }
-
-    // 纸娃娃
-    public static void renderPlayerOverlay(GuiGraphics guiGraphics, LocalPlayer localPlayer, double x, double y, float scale, float yawOffset, int zDepth, float partialTick) {
+        capability.tickModel();
+        boolean previousExtraPlayer = isExtraPlayer();
         setExtraPlayerMode(true);
-
-        Matrix4fStack modelViewStack = RenderSystem.getModelViewStack();
-        modelViewStack.pushMatrix();
-        modelViewStack.translate((float) (x + (scale * 0.5d)), (float) (y + (scale * 2.0f)), 0.0f);
-        modelViewStack.scale(1.0f, 1.0f, -1.0f);
-
-        PoseStack poseStack = new PoseStack();
-        poseStack.translate(0.0f, 0.0f, -zDepth);
-        poseStack.scale(scale, scale, scale);
-
-        Quaternionf rotationZ = Axis.ZP.rotationDegrees(180.1f);
-        Quaternionf rotationY = Axis.YP.rotationDegrees((Mth.lerp(partialTick, localPlayer.yBodyRotO, localPlayer.yBodyRot) + yawOffset) - 180.0f);
-        rotationZ.mul(rotationY);
-        poseStack.mulPose(rotationZ);
-
-        EntityRenderDispatcher entityRenderDispatcher = Minecraft.getInstance().getEntityRenderDispatcher();
-        rotationY.conjugate();
-        poseStack.mulPose(rotationY);
-        MultiBufferSource.BufferSource bufferSource = Minecraft.getInstance().renderBuffers().bufferSource();
-
-        modelViewStack.popMatrix();
-        setExtraPlayerMode(false);
-    }
-
-    public static void submitLivingEntityPreview(
-            GuiGraphics guiGraphics,
-            int x0, int y0, int x1, int y1,
-            int displaySize,
-            float partialTick,
-            PlayerPreviewEntity animatable,
-            boolean disablePreviewRotation,
-            boolean hideEquipment
-    ) {
-        LivingEntity entity = animatable.getEntity();
-        if (entity == null) {
-            return;
-        }
-
-        ItemStack[] savedEquipment = null;
-        if (hideEquipment && entity instanceof Player player) {
-            EquipmentSlot[] slots = EquipmentSlot.values();
-            savedEquipment = new ItemStack[slots.length];
-            for (int i = 0; i < slots.length; i++) {
-                savedEquipment[i] = player.getItemBySlot(slots[i]).copy();
-                player.setItemSlot(slots[i], ItemStack.EMPTY);
-            }
-        }
-
-        CustomPlayerRenderer renderer = RendererManager.getPlayerRenderer();
-        AvatarRenderState state = new AvatarRenderState();
-        renderer.extractRenderState((Player) entity, state, partialTick);
-        state.lightCoords = net.minecraft.client.renderer.LightTexture.FULL_BRIGHT;
-
-        float previewYaw = disablePreviewRotation ? 180.0F : 200.0F;
-        state.bodyRot = previewYaw;
-        state.yRot = 0.0F;
-        state.xRot = 0.0F;
-
-        PreviewEntityRegistry.register(state, animatable);
-
-        Quaternionf rotation = new Quaternionf().rotateZ((float) Math.PI);
-        Quaternionf cameraTilt = null;
-        if (!disablePreviewRotation) {
-            cameraTilt = new Quaternionf().rotateX((float) (-10.0 * Math.PI / 180.0));
-            rotation.mul(cameraTilt);
-        }
-
-        float entityScale = entity.getScale();
-        float yOffsetPx = disablePreviewRotation ? 5.5F : 0.0F;
-        float yOffsetModel = yOffsetPx * entityScale / (float) displaySize;
-        Vector3f translation = new Vector3f(0.0F, entity.getBbHeight() / 2.0F + yOffsetModel, 0.0F);
-        float submitScale = (float) displaySize / entityScale;
-
-        guiGraphics.enableScissor(x0, y0, x1, y1);
-        guiGraphics.submitEntityRenderState(state, submitScale, translation, rotation, cameraTilt, x0, y0, x1, y1);
-        guiGraphics.disableScissor();
-
-        if (savedEquipment != null) {
-            Player player = (Player) entity;
-            EquipmentSlot[] slots = EquipmentSlot.values();
-            for (int i = 0; i < slots.length; i++) {
-                player.setItemSlot(slots[i], savedEquipment[i]);
-            }
+        try {
+            float zoom = scale / localPlayer.getScale();
+            float bodyYaw = Mth.rotLerp(partialTick, localPlayer.yBodyRotO, localPlayer.yBodyRot);
+            float headYaw = Mth.rotLerp(partialTick, localPlayer.yHeadRotO, localPlayer.yHeadRot);
+            float pitch = Mth.lerp(partialTick, localPlayer.xRotO, localPlayer.getXRot());
+            withPreviewPose(graphics, (float) (x + scale * 0.6f),
+                    (float) (y + scale + zoom * localPlayer.getBbHeight() * 0.5f), zoom, 0.0f,
+                    () -> withRotation(localPlayer, 180.0f + yawOffset, 180.0f + yawOffset + Mth.wrapDegrees(headYaw - bodyYaw), pitch,
+                            () -> RendererManager.getPlayerRenderer().renderEntity(capability, 0.0f, partialTick,
+                                    graphics.pose(), graphics.bufferSource(), 15728880)));
+        } finally {
+            setExtraPlayerMode(previousExtraPlayer);
         }
     }
 
-    public static void submitPlayerOverlay(
-            GuiGraphics guiGraphics,
-            LocalPlayer localPlayer,
-            double x, double y,
-            float scale,
-            float yawOffset,
-            float partialTick
-    ) {
-        PlayerCapability cap = PlayerCapability.get(localPlayer).orElse(null);
-        if (cap == null) {
+    public static void submitTexturePreview(GuiGraphics graphics, int x0, int y0, int x1, int y1,
+            float anchorX, float anchorY, float zoom, float pitch, float yaw, PlayerPreviewEntity animatable,
+            boolean renderGround, float partialTick) {
+        Player entity = animatable.getEntity();
+        if (entity == null || zoom <= 0.0f || x1 <= x0 || y1 <= y0) {
             return;
         }
-        cap.tickModel();
-
-        float cx = (float) (x + scale * 0.6F);
-        float cy = (float) (y + scale * 1.0F);
-        int halfW = (int) (scale * 2.0F);
-        int halfH = (int) (scale * 2.5F);
-        int x0 = (int) cx - halfW;
-        int x1 = (int) cx + halfW;
-        int y0 = (int) cy - halfH;
-        int y1 = (int) cy + halfH;
-
-        CustomPlayerRenderer renderer = RendererManager.getPlayerRenderer();
-        AvatarRenderState state = new AvatarRenderState();
-        renderer.extractRenderState(localPlayer, state, partialTick);
-        state.lightCoords = net.minecraft.client.renderer.LightTexture.FULL_BRIGHT;
-        PreviewEntityRegistry.register(state, cap);
-
-        state.bodyRot = 180.0F;
-
-        Quaternionf rotation = new Quaternionf().rotateZ((float) Math.PI);
-        float entityScale = localPlayer.getScale();
-        Vector3f translation = new Vector3f(0.0F, localPlayer.getBbHeight() / 2.0F, 0.0F);
-        float submitScale = scale / entityScale;
-
-        guiGraphics.submitEntityRenderState(state, submitScale, translation, rotation, null, x0, y0, x1, y1);
-    }
-
-    public static void submitTexturePreview(
-            GuiGraphics guiGraphics,
-            int x0, int y0, int x1, int y1,
-            float anchorX, float anchorY,
-            float zoom,
-            float pitch,
-            float yaw,
-            PlayerPreviewEntity animatable,
-            boolean renderGround,
-            float partialTick
-    ) {
-        LivingEntity entity = animatable.getEntity();
-        if (entity == null) {
-            return;
-        }
-
         AnimationTracker tracker = animatable.getAnimationStateMachine();
-        Pose oldPose = entity.getPose();
-        Pose newPose = oldPose;
-        float poseYOffset = 0.0F;
-        if (tracker.isCurrentAnimation("sleep")) {
-            newPose = Pose.SLEEPING;
+        boolean sleeping = tracker.isCurrentAnimation("sleep");
+        Pose previousPose = entity.getPose();
+        Pose previewPose = previousPose;
+        float offset = 0.0f;
+        EntityType<? extends Entity> vehicle = null;
+        if (sleeping) {
+            previewPose = Pose.SLEEPING;
         } else if (tracker.isCurrentAnimation("swim") || tracker.isCurrentAnimation("swim_stand")) {
-            newPose = Pose.SWIMMING;
+            previewPose = Pose.SWIMMING;
         } else if (tracker.isCurrentAnimation("sneak") || tracker.isCurrentAnimation("sneaking")) {
-            newPose = Pose.CROUCHING;
+            previewPose = Pose.CROUCHING;
         } else if (tracker.isCurrentAnimation("sit")) {
-            poseYOffset = -0.5F;
+            offset = -0.5f;
         } else if (tracker.isCurrentAnimation("ride")) {
-            poseYOffset = 0.85F;
+            vehicle = EntityType.HORSE;
+            offset = 0.85f;
         } else if (tracker.isCurrentAnimation("ride_pig")) {
-            poseYOffset = 0.3125F;
+            vehicle = EntityType.PIG;
+            offset = 0.3125f;
         } else if (tracker.isCurrentAnimation("boat")) {
-            poseYOffset = -0.45F;
+            vehicle = EntityType.BOAT;
+            offset = -0.45f;
         }
-        boolean poseChanged = newPose != oldPose;
-        if (poseChanged) {
-            entity.setPose(newPose);
-        }
-
-        CustomPlayerRenderer renderer = RendererManager.getPlayerRenderer();
-        AvatarRenderState state = new AvatarRenderState();
-        renderer.extractRenderState((Player) entity, state, partialTick);
-        state.lightCoords = net.minecraft.client.renderer.LightTexture.FULL_BRIGHT;
-
-        state.bodyRot = -yaw;
-        state.yRot = Mth.wrapDegrees(180.0F + yaw);
-        state.xRot = 0.0F;
-
-        final float capturedYaw = yaw;
-        final boolean wantGround = renderGround;
-        final boolean wantBed = tracker.isCurrentAnimation("sleep");
-        final boolean wantHorse = tracker.isCurrentAnimation("ride");
-        final boolean wantPig = tracker.isCurrentAnimation("ride_pig");
-        final boolean wantBoat = tracker.isCurrentAnimation("boat");
-        PreviewEntityRegistry.SceneryRenderer scenery = null;
-        if (wantGround || wantBed || wantHorse || wantPig || wantBoat) {
-            scenery = (poseStack, bufferSource, packedLight) -> {
-                if (wantHorse) {
-                    renderVehicleScenery(poseStack, bufferSource, packedLight, capturedYaw, partialTick, entity, EntityType.HORSE);
-                } else if (wantPig) {
-                    renderVehicleScenery(poseStack, bufferSource, packedLight, capturedYaw, partialTick, entity, EntityType.PIG);
-                } else if (wantBoat) {
-                    renderVehicleScenery(poseStack, bufferSource, packedLight, capturedYaw, partialTick, entity, EntityType.OAK_BOAT);
+        graphics.enableScissor(x0, y0, x1, y1);
+        boolean previousPreview = isPreview();
+        setPreviewMode(true);
+        try {
+            entity.setPose(previewPose);
+            float scale = zoom / entity.getScale();
+            EntityType<? extends Entity> sceneryVehicle = vehicle;
+            withPreviewPose(graphics, anchorX, anchorY + scale * (0.8f + offset), scale, -10.0f + pitch, () -> {
+                PoseStack pose = graphics.pose();
+                MultiBufferSource buffer = graphics.bufferSource();
+                if (sceneryVehicle != null) {
+                    renderVehicleScenery(pose, buffer, 15728880, yaw, partialTick, entity, sceneryVehicle);
                 }
-                if (wantBed) {
-                    renderBedScenery(poseStack, bufferSource, packedLight, capturedYaw);
+                if (sleeping) {
+                    renderBedScenery(pose, buffer, 15728880, yaw);
                 }
-                if (wantGround) {
-                    renderGroundScenery(poseStack, bufferSource, packedLight, capturedYaw);
+                if (renderGround) {
+                    renderGroundScenery(pose, buffer, 15728880, yaw);
                 }
-            };
+                withRotation(entity, sleeping ? yaw - 90.0f : -yaw, 180.0f, 0.0f,
+                        () -> RendererManager.getPlayerRenderer().renderEntity(animatable, 0.0f, partialTick, pose, buffer, 15728880));
+            });
+        } finally {
+            entity.setPose(previousPose);
+            setPreviewMode(previousPreview);
+            graphics.disableScissor();
         }
+    }
 
-        if (scenery != null) {
-            PreviewEntityRegistry.register(state, animatable, scenery, null);
-        } else {
-            PreviewEntityRegistry.register(state, animatable);
+    private static void withPreviewPose(GuiGraphics graphics, float x, float y, float scale, float pitch, Runnable render) {
+        PoseStack pose = graphics.pose();
+        pose.pushPose();
+        pose.translate(x, y, 50.0f);
+        pose.scale(scale, scale, -scale);
+        pose.mulPose(Axis.ZP.rotationDegrees(180.0f).mul(Axis.XP.rotationDegrees(pitch)));
+        Lighting.setupForEntityInInventory();
+        try {
+            RenderSystem.runAsFancy(render);
+        } finally {
+            try {
+                graphics.flush();
+            } finally {
+                pose.popPose();
+                Lighting.setupFor3DItems();
+            }
         }
+    }
 
-        Quaternionf cameraTilt = new Quaternionf().rotateX((float) Math.toRadians(-10.0 + pitch));
-        Quaternionf rotation = new Quaternionf().rotateZ((float) Math.PI).mul(cameraTilt);
-
-        float entityScale = entity.getScale();
-        float submitScale = zoom / entityScale;
-        float rectCenterX = (x0 + x1) / 2.0F;
-        float rectCenterY = (y0 + y1) / 2.0F;
-        float translationX = (anchorX - rectCenterX) / submitScale;
-        float translationY = (anchorY - rectCenterY) / submitScale + 0.8F + poseYOffset;
-        if (wantBed) {
-            state.bodyRot = yaw - 90;
-        }
-
-        Vector3f translation = new Vector3f(translationX, translationY, 0.0F);
-
-        guiGraphics.enableScissor(x0, y0, x1, y1);
-        guiGraphics.submitEntityRenderState(state, submitScale, translation, rotation, cameraTilt, x0, y0, x1, y1);
-        guiGraphics.disableScissor();
-
-        if (poseChanged) {
-            entity.setPose(oldPose);
+    private static void withRotation(LivingEntity entity, float bodyYaw, float headYaw, float pitch, Runnable render) {
+        float oldBody = entity.yBodyRot, oldBodyO = entity.yBodyRotO;
+        float oldHead = entity.yHeadRot, oldHeadO = entity.yHeadRotO;
+        float oldYaw = entity.getYRot(), oldYawO = entity.yRotO;
+        float oldPitch = entity.getXRot(), oldPitchO = entity.xRotO;
+        entity.yBodyRot = entity.yBodyRotO = bodyYaw;
+        entity.yHeadRot = entity.yHeadRotO = headYaw;
+        entity.setYRot(headYaw);
+        entity.yRotO = headYaw;
+        entity.setXRot(pitch);
+        entity.xRotO = pitch;
+        try {
+            render.run();
+        } finally {
+            entity.yBodyRot = oldBody;
+            entity.yBodyRotO = oldBodyO;
+            entity.yHeadRot = oldHead;
+            entity.yHeadRotO = oldHeadO;
+            entity.setYRot(oldYaw);
+            entity.yRotO = oldYawO;
+            entity.setXRot(oldPitch);
+            entity.xRotO = oldPitchO;
         }
     }
 
@@ -623,7 +324,7 @@ public final class ModelPreviewRenderer {
         }
         Entity vehicle;
         try {
-            vehicle = AnimatableCacheUtil.ENTITIES_CACHE.get(EntityType.getKey(vehicleType), () -> vehicleType.create(rider.level(), EntitySpawnReason.LOAD));
+            vehicle = AnimatableCacheUtil.ENTITIES_CACHE.get(EntityType.getKey(vehicleType), () -> vehicleType.create(rider.level()));
         } catch (java.util.concurrent.ExecutionException e) {
             return;
         }
@@ -633,7 +334,11 @@ public final class ModelPreviewRenderer {
         EntityRenderDispatcher dispatcher = Minecraft.getInstance().getEntityRenderDispatcher();
         poseStack.pushPose();
         poseStack.mulPose(Axis.YP.rotationDegrees(yaw));
-        double yOffset = -(vehicle.getPassengerRidingPosition(rider).y - vehicle.getY());
-        poseStack.popPose();
+        poseStack.translate(0.0d, -(vehicle.getPassengerRidingPosition(rider).y - vehicle.getY()), 0.0d);
+        try {
+            dispatcher.getRenderer(vehicle).render(vehicle, 0.0f, partialTick, poseStack, bufferSource, packedLight);
+        } finally {
+            poseStack.popPose();
+        }
     }
 }

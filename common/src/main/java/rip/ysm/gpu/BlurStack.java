@@ -1,13 +1,15 @@
 package rip.ysm.gpu;
 
-import com.mojang.blaze3d.opengl.GlStateManager;
+import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import org.joml.Matrix4f;
+import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GLCapabilities;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL33;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -80,64 +82,74 @@ public final class BlurStack {
             return;
         }
 
-        frameCounter++;
-        BlurShader.captureScreen(frameCounter);
-
-        int sw = Minecraft.getInstance().getWindow().getGuiScaledWidth();
-        int sh = Minecraft.getInstance().getWindow().getGuiScaledHeight();
-        mvpScratch.identity().ortho(0.0f, sw, sh, 0.0f, 1000.0f, 21000.0f);
-        mvpScratch.mul(RenderSystem.getModelViewMatrix());
-        mvpScratch.mul(graphics.pose());
-        mvpScratch.get(mvpFloats);
-
-        GlStateManager._enableBlend();
-        GlStateManager._blendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
-        GlStateManager._disableCull();
-        GlStateManager._disableDepthTest();
-
-        GlStateManager._activeTexture(GL13.GL_TEXTURE0);
-        GlStateManager._bindTexture(BlurShader.captureTextureId());
-        GlStateManager._glUseProgram(BlurShader.program());
-
-        if (BlurShader.locProj() >= 0) GL20.glUniformMatrix4fv(BlurShader.locProj(), false, mvpFloats);
-        if (BlurShader.locScreenSize() >= 0)
-            GL20.glUniform2f(BlurShader.locScreenSize(), BlurShader.captureWidth(), BlurShader.captureHeight());
-        if (BlurShader.locGamma() >= 0) GL20.glUniform1f(BlurShader.locGamma(), 6.0f);
-
-        GlStateManager._glBindVertexArray(BlurShader.dummyVao());
-
-        for (Region r : regions) {
-            float tr = ((r.tintRgba >> 16) & 0xFF) / 255.0f;
-            float tg = ((r.tintRgba >> 8) & 0xFF) / 255.0f;
-            float tb = (r.tintRgba & 0xFF) / 255.0f;
-            float ta = ((r.tintRgba >> 24) & 0xFF) / 255.0f;
-            if (BlurShader.locRect() >= 0) GL20.glUniform4f(BlurShader.locRect(), r.x, r.y, r.w, r.h);
-            if (BlurShader.locRectSize() >= 0) GL20.glUniform2f(BlurShader.locRectSize(), r.w, r.h);
-            if (BlurShader.locBlurRadius() >= 0)
-                GL20.glUniform1f(BlurShader.locBlurRadius(), Math.max(1.0f, r.blurRadius));
-            if (BlurShader.locTint() >= 0) GL20.glUniform4f(BlurShader.locTint(), tr, tg, tb, ta);
-            if (r.isPie) {
-                if (BlurShader.locMode() >= 0) GL20.glUniform1i(BlurShader.locMode(), 1);
-                if (BlurShader.locPieCenter() >= 0)
-                    GL20.glUniform2f(BlurShader.locPieCenter(), r.pieCenterX, r.pieCenterY);
-                if (BlurShader.locPieInner() >= 0) GL20.glUniform1f(BlurShader.locPieInner(), r.pieInner);
-                if (BlurShader.locPieOuter() >= 0) GL20.glUniform1f(BlurShader.locPieOuter(), r.pieOuter);
-                if (BlurShader.locPieStart() >= 0) GL20.glUniform1f(BlurShader.locPieStart(), r.pieStart);
-                if (BlurShader.locPieEnd() >= 0) GL20.glUniform1f(BlurShader.locPieEnd(), r.pieEnd);
-                if (BlurShader.locPieFeather() >= 0) GL20.glUniform1f(BlurShader.locPieFeather(), 1.0f);
-            } else {
-                if (BlurShader.locMode() >= 0) GL20.glUniform1i(BlurShader.locMode(), 0);
-                if (BlurShader.locRadius() >= 0) GL20.glUniform1f(BlurShader.locRadius(), r.cornerRadius);
-                if (BlurShader.locCorner() >= 0) GL20.glUniform4f(BlurShader.locCorner(), 1.0f, 1.0f, 1.0f, 1.0f);
-            }
-            GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 6);
+        graphics.flush();
+        if (!BlurShader.captureScreen(++frameCounter)) {
+            regions.clear();
+            return;
         }
 
-        GlStateManager._glUseProgram(0);
-        GlStateManager._glBindVertexArray(0);
-        GlStateManager._disableBlend();
+        mvpScratch.set(RenderSystem.getProjectionMatrix());
+        mvpScratch.mul(RenderSystem.getModelViewMatrix());
+        mvpScratch.mul(graphics.pose().last().pose());
+        mvpScratch.get(mvpFloats);
 
-        regions.clear();
+        ShaderUtil.DrawState drawState = new ShaderUtil.DrawState();
+        int savedActiveTexture = GlStateManager._getActiveTexture();
+        GlStateManager._activeTexture(GL13.GL_TEXTURE0);
+        int savedTexture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        GLCapabilities caps = GL.getCapabilities();
+        boolean hasSamplers = caps.OpenGL33 || caps.GL_ARB_sampler_objects;
+        int savedSampler = hasSamplers ? GL11.glGetInteger(GL33.GL_SAMPLER_BINDING) : 0;
+        try {
+            if (savedSampler != 0) GL33.glBindSampler(0, 0);
+            GlStateManager._enableBlend();
+            GlStateManager._blendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
+            GlStateManager._disableCull();
+            GlStateManager._disableDepthTest();
+
+            GlStateManager._bindTexture(BlurShader.captureTextureId());
+            GlStateManager._glUseProgram(BlurShader.program());
+
+            if (BlurShader.locProj() >= 0) GL20.glUniformMatrix4fv(BlurShader.locProj(), false, mvpFloats);
+            if (BlurShader.locScreenSize() >= 0)
+                GL20.glUniform2f(BlurShader.locScreenSize(), BlurShader.captureWidth(), BlurShader.captureHeight());
+            if (BlurShader.locGamma() >= 0) GL20.glUniform1f(BlurShader.locGamma(), 6.0f);
+
+            GlStateManager._glBindVertexArray(BlurShader.dummyVao());
+
+            for (Region r : regions) {
+                float tr = ((r.tintRgba >> 16) & 0xFF) / 255.0f;
+                float tg = ((r.tintRgba >> 8) & 0xFF) / 255.0f;
+                float tb = (r.tintRgba & 0xFF) / 255.0f;
+                float ta = ((r.tintRgba >> 24) & 0xFF) / 255.0f;
+                if (BlurShader.locRect() >= 0) GL20.glUniform4f(BlurShader.locRect(), r.x, r.y, r.w, r.h);
+                if (BlurShader.locRectSize() >= 0) GL20.glUniform2f(BlurShader.locRectSize(), r.w, r.h);
+                if (BlurShader.locBlurRadius() >= 0)
+                    GL20.glUniform1f(BlurShader.locBlurRadius(), Math.max(1.0f, r.blurRadius));
+                if (BlurShader.locTint() >= 0) GL20.glUniform4f(BlurShader.locTint(), tr, tg, tb, ta);
+                if (r.isPie) {
+                    if (BlurShader.locMode() >= 0) GL20.glUniform1i(BlurShader.locMode(), 1);
+                    if (BlurShader.locPieCenter() >= 0)
+                        GL20.glUniform2f(BlurShader.locPieCenter(), r.pieCenterX, r.pieCenterY);
+                    if (BlurShader.locPieInner() >= 0) GL20.glUniform1f(BlurShader.locPieInner(), r.pieInner);
+                    if (BlurShader.locPieOuter() >= 0) GL20.glUniform1f(BlurShader.locPieOuter(), r.pieOuter);
+                    if (BlurShader.locPieStart() >= 0) GL20.glUniform1f(BlurShader.locPieStart(), r.pieStart);
+                    if (BlurShader.locPieEnd() >= 0) GL20.glUniform1f(BlurShader.locPieEnd(), r.pieEnd);
+                    if (BlurShader.locPieFeather() >= 0) GL20.glUniform1f(BlurShader.locPieFeather(), 1.0f);
+                } else {
+                    if (BlurShader.locMode() >= 0) GL20.glUniform1i(BlurShader.locMode(), 0);
+                    if (BlurShader.locRadius() >= 0) GL20.glUniform1f(BlurShader.locRadius(), r.cornerRadius);
+                    if (BlurShader.locCorner() >= 0) GL20.glUniform4f(BlurShader.locCorner(), 1.0f, 1.0f, 1.0f, 1.0f);
+                }
+                GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 6);
+            }
+        } finally {
+            if (savedSampler != 0) GL33.glBindSampler(0, savedSampler);
+            GlStateManager._bindTexture(savedTexture);
+            GlStateManager._activeTexture(savedActiveTexture);
+            regions.clear();
+            drawState.restore();
+        }
     }
 
     private static final class Region {

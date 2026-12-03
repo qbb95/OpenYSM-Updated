@@ -1,6 +1,10 @@
 package rip.ysm.gpu;
 
+import com.mojang.blaze3d.platform.GlStateManager;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL30;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -12,6 +16,30 @@ import java.util.stream.Collectors;
 
 public final class ShaderUtil {
     private ShaderUtil() {
+    }
+
+    static final class DrawState {
+        private final int program = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
+        private final int vao = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
+        private final boolean blend = GL11.glIsEnabled(GL11.GL_BLEND);
+        private final boolean cull = GL11.glIsEnabled(GL11.GL_CULL_FACE);
+        private final boolean depthTest = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
+        private final int srcRgb = GL11.glGetInteger(GL14.GL_BLEND_SRC_RGB);
+        private final int dstRgb = GL11.glGetInteger(GL14.GL_BLEND_DST_RGB);
+        private final int srcAlpha = GL11.glGetInteger(GL14.GL_BLEND_SRC_ALPHA);
+        private final int dstAlpha = GL11.glGetInteger(GL14.GL_BLEND_DST_ALPHA);
+
+        void restore() {
+            GlStateManager._glUseProgram(program);
+            GlStateManager._glBindVertexArray(vao);
+            GlStateManager._blendFuncSeparate(srcRgb, dstRgb, srcAlpha, dstAlpha);
+            if (blend) GlStateManager._enableBlend();
+            else GlStateManager._disableBlend();
+            if (cull) GlStateManager._enableCull();
+            else GlStateManager._disableCull();
+            if (depthTest) GlStateManager._enableDepthTest();
+            else GlStateManager._disableDepthTest();
+        }
     }
 
     public static String loadResource(String path) throws IOException {

@@ -1,8 +1,7 @@
 package rip.ysm.gpu;
 
-import com.mojang.blaze3d.opengl.GlStateManager;
+import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL11;
@@ -19,6 +18,7 @@ public final class Pie {
 
     public static void draw(GuiGraphics graphics, float centerX, float centerY, float innerRadius, float outerRadius, float startAngle, float endAngle, int rgba, float feather) {
         if (!PieShader.ensureCompiled()) return;
+        graphics.flush();
 
         float pad = feather + 1.0f;
         float rectX = centerX - outerRadius - pad;
@@ -26,11 +26,9 @@ public final class Pie {
         float rectW = (outerRadius + pad) * 2.0f;
         float rectH = (outerRadius + pad) * 2.0f;
 
-        int sw = Minecraft.getInstance().getWindow().getGuiScaledWidth();
-        int sh = Minecraft.getInstance().getWindow().getGuiScaledHeight();
-        mvpScratch.identity().ortho(0.0f, sw, sh, 0.0f, 1000.0f, 21000.0f);
+        mvpScratch.set(RenderSystem.getProjectionMatrix());
         mvpScratch.mul(RenderSystem.getModelViewMatrix());
-        mvpScratch.mul(graphics.pose());
+        mvpScratch.mul(graphics.pose().last().pose());
         mvpScratch.get(mvpFloats);
 
         float cr = ((rgba >> 16) & 0xFF) / 255.0f;
@@ -38,29 +36,29 @@ public final class Pie {
         float cb = (rgba & 0xFF) / 255.0f;
         float ca = ((rgba >> 24) & 0xFF) / 255.0f;
 
-        GlStateManager._enableBlend();
-        GlStateManager._blendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
-        GlStateManager._disableCull();
-        GlStateManager._disableDepthTest();
+        ShaderUtil.DrawState drawState = new ShaderUtil.DrawState();
+        try {
+            GlStateManager._enableBlend();
+            GlStateManager._blendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
+            GlStateManager._disableCull();
+            GlStateManager._disableDepthTest();
 
-        GlStateManager._glUseProgram(PieShader.program());
+            GlStateManager._glUseProgram(PieShader.program());
 
-        if (PieShader.locProj() >= 0) GL20.glUniformMatrix4fv(PieShader.locProj(), false, mvpFloats);
-        if (PieShader.locRect() >= 0) GL20.glUniform4f(PieShader.locRect(), rectX, rectY, rectW, rectH);
-        if (PieShader.locCenter() >= 0) GL20.glUniform2f(PieShader.locCenter(), centerX, centerY);
-        if (PieShader.locOuterRadius() >= 0) GL20.glUniform1f(PieShader.locOuterRadius(), outerRadius);
-        if (PieShader.locInnerRadius() >= 0) GL20.glUniform1f(PieShader.locInnerRadius(), Math.max(0.0f, innerRadius));
-        if (PieShader.locStartAngle() >= 0) GL20.glUniform1f(PieShader.locStartAngle(), startAngle);
-        if (PieShader.locEndAngle() >= 0) GL20.glUniform1f(PieShader.locEndAngle(), endAngle);
-        if (PieShader.locColor() >= 0) GL20.glUniform4f(PieShader.locColor(), cr, cg, cb, ca);
-        if (PieShader.locFeather() >= 0) GL20.glUniform1f(PieShader.locFeather(), feather);
+            if (PieShader.locProj() >= 0) GL20.glUniformMatrix4fv(PieShader.locProj(), false, mvpFloats);
+            if (PieShader.locRect() >= 0) GL20.glUniform4f(PieShader.locRect(), rectX, rectY, rectW, rectH);
+            if (PieShader.locCenter() >= 0) GL20.glUniform2f(PieShader.locCenter(), centerX, centerY);
+            if (PieShader.locOuterRadius() >= 0) GL20.glUniform1f(PieShader.locOuterRadius(), outerRadius);
+            if (PieShader.locInnerRadius() >= 0) GL20.glUniform1f(PieShader.locInnerRadius(), Math.max(0.0f, innerRadius));
+            if (PieShader.locStartAngle() >= 0) GL20.glUniform1f(PieShader.locStartAngle(), startAngle);
+            if (PieShader.locEndAngle() >= 0) GL20.glUniform1f(PieShader.locEndAngle(), endAngle);
+            if (PieShader.locColor() >= 0) GL20.glUniform4f(PieShader.locColor(), cr, cg, cb, ca);
+            if (PieShader.locFeather() >= 0) GL20.glUniform1f(PieShader.locFeather(), feather);
 
-        GlStateManager._glBindVertexArray(PieShader.dummyVao());
-        GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 6);
-
-        GlStateManager._glUseProgram(0);
-        GlStateManager._glBindVertexArray(0);
-
-        GlStateManager._disableBlend();
+            GlStateManager._glBindVertexArray(PieShader.dummyVao());
+            GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 6);
+        } finally {
+            drawState.restore();
+        }
     }
 }

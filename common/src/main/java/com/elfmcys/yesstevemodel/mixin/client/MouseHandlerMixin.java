@@ -13,9 +13,9 @@ public abstract class MouseHandlerMixin {
     /**
      * 绑定模式第一人称 + 触发动画期间把滚轮改成镜头推拉。
      * 必须整段取消：原版无屏幕分支会把滚轮拿去切换快捷栏槽位
-     * （{@code Inventory.setSelectedSlot}），不取消的话推拉的同时还会换手。
+     * （{@code Inventory.swapPaint}），不取消的话推拉的同时还会换手。
      */
-    @Inject(method = "onScroll", at = @At("HEAD"), cancellable = true)
+    @Inject(method = "onScroll(JDD)V", at = @At("HEAD"), cancellable = true)
     private void ysm$scrollDolly(long window, double xOffset, double yOffset, CallbackInfo ci) {
         if (ScrollDolly.onScroll(yOffset)) {
             ci.cancel();

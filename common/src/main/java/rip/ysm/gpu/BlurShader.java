@@ -2,13 +2,9 @@ package rip.ysm.gpu;
 
 import com.elfmcys.yesstevemodel.YesSteveModel;
 import com.elfmcys.yesstevemodel.util.log.ChatLogger;
-import com.mojang.blaze3d.opengl.GlDevice;
-import com.mojang.blaze3d.opengl.GlStateManager;
-import com.mojang.blaze3d.opengl.GlTextureView;
-import com.mojang.blaze3d.opengl.DirectStateAccess;
 import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.textures.GpuTextureView;
 import net.minecraft.client.Minecraft;
 import org.lwjgl.opengl.*;
 
@@ -68,9 +64,13 @@ public final class BlurShader {
             locPieFeather = GL20.glGetUniformLocation(prog, "u_pieFeather");
 
             int locScreen = GL20.glGetUniformLocation(prog, "u_screen");
-            GL20.glUseProgram(prog);
-            if (locScreen >= 0) GL20.glUniform1i(locScreen, 0);
-            GL20.glUseProgram(0);
+            int previousProgram = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
+            GlStateManager._glUseProgram(prog);
+            try {
+                if (locScreen >= 0) GL20.glUniform1i(locScreen, 0);
+            } finally {
+                GlStateManager._glUseProgram(previousProgram);
+            }
 
             dummyVao = GL30.glGenVertexArrays();
             program = prog;
@@ -167,33 +167,36 @@ public final class BlurShader {
         return captureHeight;
     }
 
-    public static void captureScreen(long frameKey) {
-        if (frameKey == lastCaptureFrame && frameKey >= 0) return;
-        lastCaptureFrame = frameKey;
+    public static boolean captureScreen(long frameKey) {
         RenderTarget main = Minecraft.getInstance().getMainRenderTarget();
-        int w = main.width;
-        int h = main.height;
-        ensureCaptureTexture(w, h);
+        int w = main.viewWidth;
+        int h = main.viewHeight;
+        if (main.frameBufferId <= 0 || w <= 0 || h <= 0) return false;
+        if (frameKey == lastCaptureFrame && frameKey >= 0 && captureWidth == w && captureHeight == h) return true;
 
-        GpuTextureView colorView = main.getColorTextureView();
-        GpuTextureView depthView = main.getDepthTextureView();
-        if (!(colorView instanceof GlTextureView glColor) || !(depthView instanceof GlTextureView glDepth)) {
-            return;
-        }
-        DirectStateAccess dsa = ((GlDevice) RenderSystem.getDevice()).directStateAccess();
-        int mainFbo = glColor.getFbo(dsa, glDepth.texture());
-
-        GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, mainFbo);
+        int savedReadFbo = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
+        int savedActiveTexture = GlStateManager._getActiveTexture();
         GlStateManager._activeTexture(GL13.GL_TEXTURE0);
-        GlStateManager._bindTexture(captureTextureId);
-        GL11.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, 0, 0, w, h);
-        GL30.glGenerateMipmap(GL11.GL_TEXTURE_2D);
-        GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, mainFbo);
+        int savedTexture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        try {
+            if (savedTexture == captureTextureId && (captureWidth != w || captureHeight != h)) savedTexture = 0;
+            ensureCaptureTexture(w, h);
+            GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, main.frameBufferId);
+            GlStateManager._bindTexture(captureTextureId);
+            GL11.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, 0, 0, w, h);
+            GL30.glGenerateMipmap(GL11.GL_TEXTURE_2D);
+            lastCaptureFrame = frameKey;
+            return true;
+        } finally {
+            GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, savedReadFbo);
+            GlStateManager._bindTexture(savedTexture);
+            GlStateManager._activeTexture(savedActiveTexture);
+        }
     }
 
     private static void ensureCaptureTexture(int w, int h) {
         if (captureTextureId != 0 && captureWidth == w && captureHeight == h) return;
-        if (captureTextureId != 0) GL11.glDeleteTextures(captureTextureId);
+        if (captureTextureId != 0) GlStateManager._deleteTexture(captureTextureId);
         captureTextureId = GL11.glGenTextures();
         GlStateManager._activeTexture(GL13.GL_TEXTURE0);
         GlStateManager._bindTexture(captureTextureId);

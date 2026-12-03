@@ -1,8 +1,8 @@
 #version 430 core
 
-uniform sampler2D Sampler0;
-uniform sampler2D Sampler1;
-uniform sampler2D Sampler2;
+layout(binding = 0) uniform sampler2D Sampler0;
+layout(binding = 1) uniform sampler2D Sampler1;
+layout(binding = 2) uniform sampler2D Sampler2;
 
 uniform int   u_packedOverlay;
 uniform float u_fogStart;

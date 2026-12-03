@@ -4,10 +4,10 @@ import com.elfmcys.yesstevemodel.YesSteveModel;
 import com.elfmcys.yesstevemodel.geckolib3.core.molang.util.StringPool;
 import com.elfmcys.yesstevemodel.util.accessors.ProjectileStateAccessor;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
+import net.minecraft.world.entity.projectile.AbstractArrow;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
@@ -25,12 +25,12 @@ public abstract class AbstractArrowEntityMixin implements ProjectileStateAccesso
     protected int inGroundTime;
 
     @Shadow
-    protected abstract boolean isInGround();
+    protected boolean inGround;
 
     @Override
     @Unique
     public boolean ysm$isArrowInGround() {
-        return this.isInGround();
+        return this.inGround;
     }
 
     @Override
@@ -47,7 +47,7 @@ public abstract class AbstractArrowEntityMixin implements ProjectileStateAccesso
 
     @Inject(at = {@At("RETURN")}, method = {"setOwner(Lnet/minecraft/world/entity/Entity;)V"})
     private void onSetOwner(Entity entity, CallbackInfo callbackInfo) {
-        Identifier key;
+        ResourceLocation key;
         if (YesSteveModel.isAvailable() && (entity instanceof LivingEntity) && (key = BuiltInRegistries.ITEM.getKey(((LivingEntity) entity).getMainHandItem().getItem())) != null) {
             this.ownerMainHandItem = key.toString();
         }

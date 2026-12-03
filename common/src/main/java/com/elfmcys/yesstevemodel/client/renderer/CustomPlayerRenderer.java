@@ -3,7 +3,6 @@ package com.elfmcys.yesstevemodel.client.renderer;
 import com.elfmcys.yesstevemodel.capability.PlayerCapability;
 import com.elfmcys.yesstevemodel.config.GeneralConfig;
 import com.elfmcys.yesstevemodel.client.entity.PlayerPreviewEntity;
-import net.minecraft.client.renderer.entity.state.AvatarRenderState;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.scores.DisplaySlot;
 import net.minecraft.world.scores.Objective;
@@ -31,7 +30,7 @@ import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.texture.MissingTextureAtlasSprite;
 import net.minecraft.core.Direction;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Pose;
@@ -51,39 +50,42 @@ import org.joml.Vector4f;
 
 import java.util.List;
 
-public class CustomPlayerRenderer extends GeoReplacedEntityRenderer<Player, CustomPlayerEntity, AvatarRenderState> {
+public class CustomPlayerRenderer extends GeoReplacedEntityRenderer<Player, CustomPlayerEntity> {
 
-    private Identifier currentTexture;
-    private Player currentPlayer;
+    private ResourceLocation currentTexture;
 
     public CustomPlayerRenderer(EntityRendererProvider.Context context) {
         super(context);
-        addLayerRenderer(new CustomPlayerItemInHandLayer(Minecraft.getInstance().gameRenderer.itemInHandRenderer));
+        addLayerRenderer(new CustomPlayerItemInHandLayer(context.getItemInHandRenderer()));
         addLayerRenderer(new CustomPlayerElytraLayer(context));
         addLayerRenderer(new CustomPlayerParrotLayer(context));
         addLayerRenderer(new CustomPlayerArmorLayer(context));
     }
 
-    public void render(Player player, AvatarRenderState renderState, float entityYaw, float partialTick, PoseStack poseStack, MultiBufferSource bufferSource, int packedLight) {
+    public void render(Player player, float entityYaw, float partialTick, PoseStack poseStack, MultiBufferSource bufferSource, int packedLight) {
         PlayerCapability capability;
         if (SWarfareCompat.isPlayerAiming(player) || (capability = PlayerCapability.get(player).orElse(null)) == null) {
             return;
         }
-        this.currentPlayer = player;
         capability.tickModel();
         SpecialPlayerRenderEvent renderEvent = new SpecialPlayerRenderEvent(player, capability, capability.getModelId());
-        this.currentTexture = renderEvent.getTextureLocation();
         if (SpecialPlayerRenderEvent.post(renderEvent).isFalse()) {
             return;
         }
-        renderEntityWithTexture(capability, renderState, renderEvent.getTextureLocation(), entityYaw, partialTick, poseStack, bufferSource, packedLight);
+        ResourceLocation previousTexture = this.currentTexture;
+        this.currentTexture = renderEvent.getTextureLocation();
+        try {
+            renderEntityWithTexture(capability, this.currentTexture, entityYaw, partialTick, poseStack, bufferSource, packedLight);
+        } finally {
+            this.currentTexture = previousTexture;
+        }
     }
 
     @Override
-    public boolean shouldShowName(Player entity, double distance) {
+    public boolean shouldShowName(Player entity) {
         Minecraft minecraft;
         LocalPlayer localPlayer;
-        double dDistanceToSqr = distance;
+        double dDistanceToSqr = this.entityRenderDispatcher.distanceToSqr(entity);
         float nameRenderDistance = entity.isDiscrete() ? 32.0f : 64.0f;
         if (dDistanceToSqr >= nameRenderDistance * nameRenderDistance || (localPlayer = (minecraft = Minecraft.getInstance()).player) == null) {
             return false;
@@ -110,55 +112,30 @@ public class CustomPlayerRenderer extends GeoReplacedEntityRenderer<Player, Cust
         return Minecraft.renderNames() && entity != minecraft.getCameraEntity() && isVisible && !entity.isVehicle();
     }
 
-    @Override
-    public @NotNull AvatarRenderState createRenderState() {
-        return new AvatarRenderState();
-    }
-
     @NotNull
-    public Identifier getTextureLocation(Player player) {
+    public ResourceLocation getTextureLocation(Player player) {
         return this.currentTexture == null ? PlayerCapability.get(player).map((cap) -> cap.getTextureLocation()).orElse(MissingTextureAtlasSprite.getLocation()) : this.currentTexture;
     }
 
-    @Override
-    public net.minecraft.resources.Identifier getTextureLocation(net.minecraft.client.renderer.entity.state.AvatarRenderState state) {
-        if (this.currentTexture != null) {
-            return this.currentTexture;
+    public void renderNameTag(Player player, Component component, PoseStack poseStack, MultiBufferSource multiBufferSource, int i, float partialTick) {
+        Scoreboard scoreboard;
+        Objective displayObjective;
+        if (PlayerPreviewEntity.isPreviewPlayer(player)) {
+            return;
         }
-
-        Player player = this.currentPlayer;
-        if (player == null) {
-            player = Minecraft.getInstance().player;
+        double dDistanceToSqr = this.entityRenderDispatcher.distanceToSqr(player);
+        poseStack.pushPose();
+        if (dDistanceToSqr < 100.0d && (displayObjective = (scoreboard = player.getScoreboard()).getDisplayObjective(DisplaySlot.BELOW_NAME)) != null) {
+            super.renderNameTag(player, Component.literal(Integer.toString(scoreboard.getOrCreatePlayerScore(player, displayObjective).get())).append(" ").append(displayObjective.getDisplayName()), poseStack, multiBufferSource, i, partialTick);
+            poseStack.translate(0.0d, 0.25875d, 0.0d);
         }
-        if (player != null) {
-            return PlayerCapability.get(player)
-                    .map(PlayerCapability::getTextureLocation)
-                    .orElse(MissingTextureAtlasSprite.getLocation());
-        }
-        return MissingTextureAtlasSprite.getLocation();
+        super.renderNameTag(player, component, poseStack, multiBufferSource, i, partialTick);
+        poseStack.popPose();
     }
 
-    // TODO: port to 1.21.4
-//    @Override
-//    protected void renderNameTag(AvatarRenderState entityRenderState, Component component, PoseStack poseStack, MultiBufferSource multiBufferSource, int i) {
-//        Scoreboard scoreboard;
-//        Objective displayObjective;
-//        if (PlayerPreviewEntity.isPreviewPlayer(player)) {
-//            return;
-//        }
-//        double dDistanceToSqr = this.entityRenderDispatcher.distanceToSqr(player);
-//        poseStack.pushPose();
-//        if (dDistanceToSqr < 100.0d && (displayObjective = (scoreboard = player.getScoreboard()).getDisplayObjective(DisplaySlot.BELOW_NAME)) != null) {
-//            super.renderNameTag(entityRenderState, Component.literal(Integer.toString(scoreboard.getOrCreatePlayerScore(player, displayObjective).get())).append(" ").append(displayObjective.getDisplayName()), poseStack, multiBufferSource, i);
-//            poseStack.translate(0.0d, 0.25875d, 0.0d);
-//        }
-//        super.renderNameTag(entityRenderState, component, poseStack, multiBufferSource, i);
-//        poseStack.popPose();
-//    }
-
     @Override
-    public void setupRotations(Player player, AvatarRenderState state, PoseStack poseStack, float ageInTicks, float rotationYaw, float partialTicks, float scale) {
-        super.setupRotations(player, state, poseStack, ageInTicks, rotationYaw, partialTicks, scale);
+    public void setupRotations(Player player, PoseStack poseStack, float ageInTicks, float rotationYaw, float partialTicks, float scale) {
+        super.setupRotations(player, poseStack, ageInTicks, rotationYaw, partialTicks, scale);
         Entity vehicle = player.getVehicle();
         if (TouhouLittleMaidCompat.isSimplePlanesEntity(vehicle) || TouhouLittleMaidCompat.isImmersiveAircraftEntity(vehicle)) {
             poseStack.translate(0.0d, 0.5d, 0.0d);
@@ -172,7 +149,7 @@ public class CustomPlayerRenderer extends GeoReplacedEntityRenderer<Player, Cust
      *
      * @return 成功算出可用的绑定姿态返回 true
      */
-    public boolean computeBindPose(Player player, AvatarRenderState state, float partialTicks,
+    public boolean computeBindPose(Player player, float partialTicks,
                                    Vector3f forwardOut, Vector3f upwardOut, Vector3f positionOut) {
         PlayerCapability capability = PlayerCapability.get(player).orElse(null);
         if (capability == null) {
@@ -212,14 +189,14 @@ public class CustomPlayerRenderer extends GeoReplacedEntityRenderer<Player, Cust
             headTrackingApplied = true;
         }
         PoseStack pose = new PoseStack();
-        Vec3 renderOffset = getRenderOffset(state);
+        Vec3 renderOffset = getRenderOffset(player, partialTicks);
         pose.translate(renderOffset.x, renderOffset.y, renderOffset.z);
         Direction bed = player.getPose() == Pose.SLEEPING ? player.getBedOrientation() : null;
         if (bed != null) {
             float eyeHeight = player.getEyeHeight(Pose.STANDING) - 0.1f;
             pose.translate(-bed.getStepX() * eyeHeight, 0.0f, -bed.getStepZ() * eyeHeight);
         }
-        setupRotations(player, state, pose, state.ageInTicks, state.bodyRot, partialTicks, 1.0f);
+        setupRotations(player, pose, player.tickCount + partialTicks, Mth.rotLerp(partialTicks, player.yBodyRotO, player.yBodyRot), partialTicks, 1.0f);
         // NoN 动画期间 bridge-mod（ysm_non_bridge）会在 setupRotations 的尾部把整套模型平移一段
         // 对齐量：把 NoN 动画自己的锚点对齐到 YSM 模型的锚点，量级可达零点几格。相机姿态是在
         // 相机更新阶段独立重建的，拿不到那条渲染注入，必须在这里补上同一段平移 —— 否则锚点会

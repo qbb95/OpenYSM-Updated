@@ -1,13 +1,12 @@
 package com.elfmcys.yesstevemodel.client.gui.button;
 
+import com.elfmcys.yesstevemodel.client.gui.GuiTextureBlit;
 import net.minecraft.client.InputType;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractSliderButton;
-import net.minecraft.client.input.KeyEvent;
-import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import org.lwjgl.glfw.GLFW;
 
@@ -15,10 +14,10 @@ import java.text.DecimalFormat;
 
 public class RangedSliderWidget extends AbstractSliderButton {
 
-    private static final Identifier SLIDER_TEXTURE = Identifier.parse("textures/gui/sprites/widget/slider.png");
-    private static final Identifier SLIDER_HIGHLIGHTED_TEXTURE = Identifier.parse("textures/gui/sprites/widget/slider_highlighted.png");
-    private static final Identifier SLIDER_HANDLE_TEXTURE = Identifier.parse("textures/gui/sprites/widget/slider_handle.png");
-    private static final Identifier SLIDER_HANDLE_HIGHLIGHTED_TEXTURE = Identifier.parse("textures/gui/sprites/widget/slider_handle_highlighted.png");
+    private static final ResourceLocation SLIDER_TEXTURE = ResourceLocation.parse("textures/gui/sprites/widget/slider.png");
+    private static final ResourceLocation SLIDER_HIGHLIGHTED_TEXTURE = ResourceLocation.parse("textures/gui/sprites/widget/slider_highlighted.png");
+    private static final ResourceLocation SLIDER_HANDLE_TEXTURE = ResourceLocation.parse("textures/gui/sprites/widget/slider_handle.png");
+    private static final ResourceLocation SLIDER_HANDLE_HIGHLIGHTED_TEXTURE = ResourceLocation.parse("textures/gui/sprites/widget/slider_handle_highlighted.png");
 
     protected Component prefix;
     protected Component suffix;
@@ -76,14 +75,14 @@ public class RangedSliderWidget extends AbstractSliderButton {
     }
 
     @Override
-    public void onClick(MouseButtonEvent event, boolean doubleClick) {
-        this.setValueFromMouse(event.x());
+    public void onClick(double mouseX, double mouseY) {
+        this.setValueFromMouse(mouseX);
     }
 
     @Override
-    protected void onDrag(MouseButtonEvent event, double dragX, double dragY) {
-        super.onDrag(event, dragX, dragY);
-        this.setValueFromMouse(event.x());
+    protected void onDrag(double mouseX, double mouseY, double dragX, double dragY) {
+        super.onDrag(mouseX, mouseY, dragX, dragY);
+        this.setValueFromMouse(mouseX);
     }
 
     @Override
@@ -100,8 +99,7 @@ public class RangedSliderWidget extends AbstractSliderButton {
     }
 
     @Override
-    public boolean keyPressed(KeyEvent event) {
-        int keyCode = event.key();
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
         boolean leftDir = keyCode == GLFW.GLFW_KEY_LEFT;
         if (leftDir || keyCode == GLFW.GLFW_KEY_RIGHT) {
             if (this.minValue > this.maxValue) leftDir = !leftDir;
@@ -157,8 +155,8 @@ public class RangedSliderWidget extends AbstractSliderButton {
     @Override
     public void renderWidget(GuiGraphics guiGraphics, int mouseX, int mouseY, float partialTick) {
         Minecraft mc = Minecraft.getInstance();
-        guiGraphics.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, SLIDER_TEXTURE, this.getX(), this.getY(), 0, 0, this.width, this.height, 200, this.height);
-        guiGraphics.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, isHovered() ? SLIDER_HANDLE_HIGHLIGHTED_TEXTURE : SLIDER_HANDLE_TEXTURE, this.getX() + (int) (this.value * (double) (this.width - 8)), this.getY(), 0, 0, 8, this.height, 8, this.height);
+        GuiTextureBlit.blit(guiGraphics, SLIDER_TEXTURE, this.getX(), this.getY(), 0, 0, this.width, this.height, 200, this.height);
+        GuiTextureBlit.blit(guiGraphics, isHovered() ? SLIDER_HANDLE_HIGHLIGHTED_TEXTURE : SLIDER_HANDLE_TEXTURE, this.getX() + (int) (this.value * (double) (this.width - 8)), this.getY(), 0, 0, 8, this.height, 8, this.height);
         int color = 16777215 | Mth.ceil(this.alpha * 255.0F) << 24;
         guiGraphics.drawCenteredString(mc.font, this.getMessage(), this.getX() + this.width / 2, this.getY() + (this.height - 8) / 2, color);
     }

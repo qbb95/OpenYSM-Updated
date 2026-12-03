@@ -17,7 +17,6 @@ import dev.architectury.event.EventResult;
 import dev.architectury.event.events.client.ClientRawInputEvent;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.player.LocalPlayer;
 import rip.ysm.api.client.KeyMappingFactory;
 import rip.ysm.api.PlatformAPI;
@@ -50,19 +49,19 @@ public final class ExtraAnimationKey {
         if (PlatformAPI.isServer()) {
             return;
         }
-        ClientRawInputEvent.KEY_PRESSED.register((client, action, event) -> {
-            onKeyInput(action, event);
+        ClientRawInputEvent.KEY_PRESSED.register((client, keyCode, scanCode, action, modifiers) -> {
+            onKeyInput(action, keyCode, scanCode);
             return EventResult.pass();
         });
     }
 
-    private static void onKeyInput(int action, KeyEvent event) {
+    private static void onKeyInput(int action, int keyCode, int scanCode) {
         if (!YesSteveModel.isAvailable() || !InputUtil.isPlayerReady()) {
             return;
         }
         LocalPlayer localPlayer = Minecraft.getInstance().player;
         for (KeyMapping eventMapping : KEY_MAPPINGS) {
-            if (action == 1 && InputUtil.isKeyPressed(event, eventMapping) && localPlayer != null && !AnimationLockEvent.isPlayerMoving(localPlayer)) {
+            if (action == 1 && InputUtil.isKeyPressed(keyCode, scanCode, eventMapping) && localPlayer != null && !AnimationLockEvent.isPlayerMoving(localPlayer)) {
                 PlayerCapability.get(localPlayer).ifPresent(cap -> {
                     ModelAssembly modelAssembly = cap.getModelAssembly();
                     int index = KEY_MAPPINGS.indexOf(eventMapping);

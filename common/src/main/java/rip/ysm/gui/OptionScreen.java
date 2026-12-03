@@ -4,7 +4,6 @@ import com.elfmcys.yesstevemodel.config.GeneralConfig;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.util.Mth;
@@ -353,24 +352,24 @@ public abstract class OptionScreen extends Screen {
                 adjTabMouseY = inTabArea ? mouseY + Math.round(tabScrollDisplay) : Integer.MIN_VALUE;
             }
             g.enableScissor(tabAreaLeft, tabAreaTop, tabAreaRight, tabAreaBottom);
-            g.pose().pushMatrix();
-            if (compactTabs) g.pose().translate(-tabScrollDisplay, 0);
-            else g.pose().translate(0, -tabScrollDisplay);
+            g.pose().pushPose();
+            if (compactTabs) g.pose().translate(-tabScrollDisplay, 0, 0.0f);
+            else g.pose().translate(0, -tabScrollDisplay, 0.0f);
             for (TabButton tb : tabButtons) {
                 tb.render(g, adjTabMouseX, adjTabMouseY, partialTick);
             }
-            g.pose().popMatrix();
+            g.pose().popPose();
             g.disableScissor();
             if (maxTabScroll > 0) renderTabScrollbar(g);
         }
 
         g.enableScissor(rowAreaLeft, rowAreaTop, rowAreaRight, rowAreaBottom);
-        g.pose().pushMatrix();
-        g.pose().translate(0, -rowScrollDisplay);
+        g.pose().pushPose();
+        g.pose().translate(0, -rowScrollDisplay, 0.0f);
         for (OptionRow<?> row : activeRows) {
             row.render(g, mouseX, adjMouseY, partialTick);
         }
-        g.pose().popMatrix();
+        g.pose().popPose();
         g.disableScissor();
         if (maxRowScroll > 0) renderRowScrollbar(g);
 
@@ -492,10 +491,7 @@ public abstract class OptionScreen extends Screen {
     }
 
     @Override
-    public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        double mouseX = event.x();
-        double mouseY = event.y();
-        int button = event.button();
+    public boolean mouseClicked(double mouseX, double mouseY, int button) {
         for (OptionRow<?> row : activeRows) {
             if (row.isOverlayOpen() && row.overlayMouseClicked(mouseX, mouseY, button, rowScrollDisplay)) {
                 return true;
@@ -518,9 +514,8 @@ public abstract class OptionScreen extends Screen {
         if (mouseX >= tabAreaLeft && mouseX < tabAreaRight && mouseY >= tabAreaTop && mouseY < tabAreaBottom) {
             double adjX = compactTabs ? mouseX + tabScrollDisplay : mouseX;
             double adjY = compactTabs ? mouseY : mouseY + tabScrollDisplay;
-            MouseButtonEvent adjEvent = new MouseButtonEvent(adjX, adjY, event.buttonInfo());
             for (TabButton tb : tabButtons) {
-                if (tb.mouseClicked(adjEvent, doubleClick)) {
+                if (tb.mouseClicked(adjX, adjY, button)) {
                     return true;
                 }
             }
@@ -528,9 +523,8 @@ public abstract class OptionScreen extends Screen {
         }
         if (mouseX >= rowAreaLeft && mouseX < rowAreaRight && mouseY >= rowAreaTop && mouseY < rowAreaBottom) {
             double adjY = mouseY + rowScrollDisplay;
-            MouseButtonEvent adjEvent = new MouseButtonEvent(mouseX, adjY, event.buttonInfo());
             for (OptionRow<?> row : activeRows) {
-                if (row.mouseClicked(adjEvent, doubleClick)) {
+                if (row.mouseClicked(mouseX, adjY, button)) {
                     setFocused(row);
                     if (button == 0) setDragging(true);
                     return true;
@@ -538,24 +532,24 @@ public abstract class OptionScreen extends Screen {
             }
             return true;
         }
-        return super.mouseClicked(event, doubleClick);
+        return super.mouseClicked(mouseX, mouseY, button);
     }
 
     @Override
-    public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
+    public boolean mouseDragged(double mouseX, double mouseY, int button, double dx, double dy) {
         if (draggingRowScrollbar) {
-            updateRowScrollFromMouse(event.y());
+            updateRowScrollFromMouse(mouseY);
             return true;
         }
         if (draggingTabScrollbar) {
-            updateTabScrollFromMouse(event.x(), event.y());
+            updateTabScrollFromMouse(mouseX, mouseY);
             return true;
         }
-        return super.mouseDragged(event, dx, dy);
+        return super.mouseDragged(mouseX, mouseY, button, dx, dy);
     }
 
     @Override
-    public boolean mouseReleased(MouseButtonEvent event) {
+    public boolean mouseReleased(double mouseX, double mouseY, int button) {
         if (draggingRowScrollbar) {
             draggingRowScrollbar = false;
             return true;
@@ -564,7 +558,7 @@ public abstract class OptionScreen extends Screen {
             draggingTabScrollbar = false;
             return true;
         }
-        return super.mouseReleased(event);
+        return super.mouseReleased(mouseX, mouseY, button);
     }
 
     @Override

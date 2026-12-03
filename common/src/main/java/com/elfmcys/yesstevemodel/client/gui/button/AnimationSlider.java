@@ -1,5 +1,6 @@
 package com.elfmcys.yesstevemodel.client.gui.button;
 
+import com.elfmcys.yesstevemodel.client.gui.GuiTextureBlit;
 import com.elfmcys.yesstevemodel.YesSteveModel;
 import com.elfmcys.yesstevemodel.client.gui.ISpecialWidget;
 import com.elfmcys.yesstevemodel.config.ServerConfig;
@@ -11,14 +12,14 @@ import com.elfmcys.yesstevemodel.network.message.C2SRequestExecuteMolangPacket;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 
 import java.text.DecimalFormat;
 
 public class AnimationSlider extends RangedSliderWidget implements ISpecialWidget {
 
-    private static final Identifier ROULETTE_TEXTURE = Identifier.fromNamespaceAndPath(YesSteveModel.MOD_ID, "texture/roulette.png");
+    private static final ResourceLocation ROULETTE_TEXTURE = ResourceLocation.fromNamespaceAndPath(YesSteveModel.MOD_ID, "texture/roulette.png");
 
     private static final DecimalFormat DECIMAL_FORMAT = new DecimalFormat("#.##");
 
@@ -53,11 +54,11 @@ public class AnimationSlider extends RangedSliderWidget implements ISpecialWidge
     @Override
     public void renderWidget(GuiGraphics guiGraphics, int mouseX, int mouseY, float partialTick) {
         Minecraft minecraft = Minecraft.getInstance();
-        guiGraphics.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, ROULETTE_TEXTURE, getX(), getY(), 0, 24, this.width - 4, this.height, 256, 256);
-        guiGraphics.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, ROULETTE_TEXTURE, getX() + this.width - 4, getY(), 196, 24, 4, this.height, 256, 256);
+        GuiTextureBlit.blit(guiGraphics, ROULETTE_TEXTURE, getX(), getY(), 0, 24, this.width - 4, this.height, 256, 256);
+        GuiTextureBlit.blit(guiGraphics, ROULETTE_TEXTURE, getX() + this.width - 4, getY(), 196, 24, 4, this.height, 256, 256);
 
-        guiGraphics.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, ROULETTE_TEXTURE, getX() + ((int) (this.value * (this.width - 8))), getY(), 0, isHovered() ? 84 : 64, 4, this.height, 256, 256);
-        guiGraphics.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, ROULETTE_TEXTURE, getX() + ((int) (this.value * (this.width - 8))) + 4, getY(), 196, isHovered() ? 84 : 64, 4, this.height, 256, 256);
+        GuiTextureBlit.blit(guiGraphics, ROULETTE_TEXTURE, getX() + ((int) (this.value * (this.width - 8))), getY(), 0, isHovered() ? 84 : 64, 4, this.height, 256, 256);
+        GuiTextureBlit.blit(guiGraphics, ROULETTE_TEXTURE, getX() + ((int) (this.value * (this.width - 8))) + 4, getY(), 196, isHovered() ? 84 : 64, 4, this.height, 256, 256);
         int color = 16777215 | (Mth.ceil(this.alpha * 255.0f) << 24);
         guiGraphics.drawCenteredString(minecraft.font, this.getMessage(), getX() + this.width / 2, getY() + (this.height - 8) / 2, color);
     }
