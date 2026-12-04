@@ -18,6 +18,7 @@ public class ModelSyncStateOverlay implements HudOverlay {
     private static float animatedProgress = 0.0f;
     private static long lastFrameNanos = 0L;
     private static float shimmerPhase = 0.0f;
+    private boolean showingCachedLoad;
 
     @Override
     public void render(GuiGraphics guiGraphics, Font font, float partialTick, int screenWidth, int screenHeight) {
@@ -76,6 +77,23 @@ public class ModelSyncStateOverlay implements HudOverlay {
         }
 
         ClientModelManager.SyncStatus syncStatus = ClientModelManager.getSyncStatus();
+
+        boolean cachedLoadActive = syncStatus.getCurrentState() == ClientModelManager.SyncState.IDLE
+                && ClientModelManager.getCachedLoadRemaining() > 0;
+        if (cachedLoadActive != showingCachedLoad) {
+            resetAnimation();
+            showingCachedLoad = cachedLoadActive;
+        }
+        if (cachedLoadActive) {
+            int total = ClientModelManager.getCachedLoadTotal();
+            int processed = total - ClientModelManager.getCachedLoadRemaining();
+            MutableComponent loadingText = Component.translatable("gui.yes_steve_model.sync_hint.title")
+                    .append(Component.translatable("gui.yes_steve_model.sync_hint.loading_models", processed, total)
+                            .withStyle(ChatFormatting.YELLOW));
+            renderSyncText(font, guiGraphics, loadingText, textX, textY, screenWidth);
+            drawAnimatedBar(guiGraphics, barX, barY, (float) processed / total, 0xFFFFD11A, true);
+            return;
+        }
 
         if (syncStatus.getCurrentState() == ClientModelManager.SyncState.IDLE) {
             int pendingModelCount = ClientModelManager.getPendingModelCount();

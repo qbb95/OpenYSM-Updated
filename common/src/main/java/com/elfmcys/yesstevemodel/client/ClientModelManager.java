@@ -125,6 +125,7 @@ public class ClientModelManager {
     // Published and pruned on the render thread with modelAssemblyMap.
     private static final Map<String, CacheIdentity> residentIdentities = new HashMap<>();
     private static final Map<String, WarmTask> warmTasks = new ConcurrentHashMap<>();
+    private static int warmTotal;
     private static int warmRemaining;
     private static long warmStarted;
 
@@ -451,7 +452,8 @@ public class ClientModelManager {
             onSyncProgress(modelsToRequest.size());
         }
         warmStarted = System.nanoTime();
-        warmRemaining = cachedParseTasks.size();
+        warmTotal = cachedParseTasks.size();
+        warmRemaining = warmTotal;
         warmTasks.putAll(cachedParseTasks);
 
         int garbageLen = 16 + SECURE_RANDOM.nextInt(48);
@@ -651,6 +653,7 @@ public class ClientModelManager {
     private static void invalidateModelTasks() {
         syncGeneration++;
         warmTasks.clear();
+        warmTotal = 0;
         warmRemaining = 0;
         modelParseQueue.clear();
         modelAssemblyExecutor.getQueue().clear();
@@ -1046,6 +1049,14 @@ public class ClientModelManager {
                 return;
             }
         }
+    }
+
+    public static int getCachedLoadTotal() {
+        return warmTotal;
+    }
+
+    public static int getCachedLoadRemaining() {
+        return warmRemaining;
     }
 
     public static int getPendingModelCount() {
