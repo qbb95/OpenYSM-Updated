@@ -49,5 +49,8 @@ public final class YsmComponents implements EntityComponentInitializer {
         registry.registerForPlayers(MODEL_INFO, p -> new ModelInfoComponent(), RespawnCopyStrategy.ALWAYS_COPY);
         registry.registerFor(Projectile.class, PROJECTILE_MODEL, p -> new ProjectileModelComponent());
         registry.registerFor(Entity.class, VEHICLE_MODEL, e -> new VehicleModelComponent());
+        if (com.elfmcys.yesstevemodel.fabric.compat.smartnpc.SmartNpcCompat.isSupported()) {
+            com.elfmcys.yesstevemodel.fabric.compat.smartnpc.SmartNpcModelComponent.register(registry);
+        }
     }
 }

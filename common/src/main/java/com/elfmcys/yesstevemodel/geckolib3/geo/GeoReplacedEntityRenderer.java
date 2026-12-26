@@ -87,6 +87,10 @@ public abstract class GeoReplacedEntityRenderer<TEntity extends Player, T extend
     }
 
     public void renderEntityWithTexture(T t, S state, @Nullable Identifier identifier, float entityYaw, float partialTick, PoseStack poseStack, MultiBufferSource multiBufferSource, int packedLight) {
+        renderEntityWithTexture(t, state, identifier, entityYaw, partialTick, poseStack, multiBufferSource, packedLight, false);
+    }
+
+    public void renderEntityWithTexture(T t, S state, @Nullable Identifier identifier, float entityYaw, float partialTick, PoseStack poseStack, MultiBufferSource multiBufferSource, int packedLight, boolean hideHead) {
         Direction bedOrientation;
         if (RenderLivingBridge.firePre(t.getEntity(), this, partialTick, poseStack, multiBufferSource, packedLight)) {
             return;
@@ -168,7 +172,7 @@ public abstract class GeoReplacedEntityRenderer<TEntity extends Player, T extend
             // 只在这一遍渲染里生效，结束后立刻还原，所以纸娃娃 / 模型预览 / RealCamera 外部捕获不受影响。
             List<IBone> hiddenHeads = List.of();
             float[] hiddenScales = null;
-            if (shouldHideHeadInFirstPerson(entity, minecraft)) {
+            if (hideHead || shouldHideHeadInFirstPerson(entity, minecraft)) {
                 hiddenHeads = collectHeadBonesToHide(animatedGeoModel);
                 if (!hiddenHeads.isEmpty()) {
                     hiddenScales = new float[hiddenHeads.size() * 4];

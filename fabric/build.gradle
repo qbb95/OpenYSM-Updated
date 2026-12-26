@@ -50,6 +50,14 @@ dependencies {
 
     modCompileOnly "maven.modrinth:iris:1.10.7+1.21.11-fabric"
 
+    // Compile against the supported release without shipping SmartNPC in OpenYSM.
+    def smartNpcJar = rootProject.file('../../jar/SmartNPC-fabric-1.21.11-2.0.3.jar')
+    if (smartNpcJar.isFile()) {
+        modCompileOnly files(smartNpcJar)
+    } else {
+        modCompileOnly('maven.modrinth:smart-npc:oLxK8pPs') { transitive = false }
+    }
+
     // Pull common's compile output (named/mojmap) into fabric for both compile and dev-runtime.
     common(project(path: ':common', configuration: 'namedElements')) { transitive = false }
     // Must use transformProductionFabric (not namedElements) so architectury rewrites

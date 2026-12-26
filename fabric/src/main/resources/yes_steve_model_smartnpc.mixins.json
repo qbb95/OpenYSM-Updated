@@ -1,0 +1,10 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "compatibilityLevel": "JAVA_21",
+  "package": "com.elfmcys.yesstevemodel.fabric.mixin.smartnpc",
+  "plugin": "com.elfmcys.yesstevemodel.fabric.compat.smartnpc.SmartNpcMixinPlugin",
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

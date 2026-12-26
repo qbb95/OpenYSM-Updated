@@ -23,7 +23,8 @@
   },
   "mixins": [
     "yes_steve_model.mixins.json",
-    "yes_steve_model_fabric.mixins.json"
+    "yes_steve_model_fabric.mixins.json",
+    "yes_steve_model_smartnpc.mixins.json"
   ],
   "depends": {
     "fabricloader": ">=0.17.0",
@@ -31,7 +32,7 @@
     "java": ">=21"
   },
   "suggests": {
-    "another-mod": "*"
+    "smart_npc": "2.0.3"
   },
   "custom": {
     "cardinal-components": [
@@ -39,7 +40,8 @@
       "yes_steve_model:auth_models",
       "yes_steve_model:model_info",
       "yes_steve_model:projectile_model",
-      "yes_steve_model:vehicle_model"
+      "yes_steve_model:vehicle_model",
+      "yes_steve_model:smart_npc_model"
     ]
   }
 }
