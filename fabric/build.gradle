@@ -51,6 +51,9 @@ dependencies {
     // Iris is compile-only and targets both Minecraft 1.21 and 1.21.1.
     modCompileOnly "maven.modrinth:iris:1.8.1+1.21.1-fabric"
 
+    def smartNpc = rootProject.file('../../jar/SmartNPC-fabric-1.21.1-2.0.7.jar')
+    modCompileOnly(smartNpc.isFile() ? files(smartNpc) : 'maven.modrinth:smart-npc:BtPYu9Oa')
+
     // Pull common's compile output (named/mojmap) into fabric for both compile and dev-runtime.
     common(project(path: ':common', configuration: 'namedElements')) { transitive = false }
     // Must use transformProductionFabric (not namedElements) so architectury rewrites

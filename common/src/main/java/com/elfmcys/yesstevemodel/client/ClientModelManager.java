@@ -108,7 +108,7 @@ public class ClientModelManager {
         return Math.max(1, Math.min(byHeap, Math.max(1, cpus - 1)));
     }
 
-    private static final Map<UUID, ServerModelContext> serverModels = new ConcurrentHashMap<>();
+    private static final Map<UUID, ModelDownload> serverModels = new ConcurrentHashMap<>();
 
     private static final java.security.SecureRandom SECURE_RANDOM = new java.security.SecureRandom();
     private static volatile ModelAssembly localModelContext;
@@ -168,10 +168,6 @@ public class ClientModelManager {
         public final boolean isAuth;
         public final int isCustomSkinModel;
         public final int version;
-
-        public byte[] fileBuffer;
-        public int totalSize;
-        public int bytesReceived;
 
         public ServerModelContext(long hash1, long hash2, String modelId, boolean isAuth, int isCustomSkinModel, int version) {
             this.uuid = new UUID(hash1, hash2);
@@ -287,6 +283,13 @@ public class ClientModelManager {
         }
     }
 
+    private static final class ModelDownload {
+        final List<ServerModelContext> models = new ArrayList<>();
+        byte[] fileBuffer;
+        int bytesReceived;
+        boolean completed;
+    }
+
     private record ModelHash(long hash1, long hash2) {
     }
 
@@ -310,7 +313,8 @@ public class ClientModelManager {
         long cacheCheckStart = System.nanoTime();
         Map<UUID, File> localCacheMap = YSMClientCache.buildCacheIndex(cacheDir, clientKey);
         YSMClientCache.FileVerifier cacheVerifier = new YSMClientCache.FileVerifier();
-        List<ModelHash> modelsToRequest = new ArrayList<>();
+        Set<ModelHash> modelsToRequest = new LinkedHashSet<>();
+        int cacheMisses = 0;
 
         int unkSize = buf.readVarInt();
 
@@ -336,7 +340,6 @@ public class ClientModelManager {
             int version = buf.readVarInt(); // 对于文件夹未加密的模型，为65535
 
             ServerModelContext ctx = new ServerModelContext(hash1, hash2, modelId, isAuth, isCustomSkinModel, version);
-            serverModels.put(ctx.uuid, ctx);
             CacheIdentity identity = new CacheIdentity(currentCacheFolderName, ctx.uuid);
 
             File cachedFile = localCacheMap.get(ctx.uuid);
@@ -368,14 +371,17 @@ public class ClientModelManager {
                     }));
                 }
             } else {
-                YesSteveModel.LOGGER.info("[YSM] Cache MISS or Invalid: " + ctx.uuid + " -> Requesting...");
-                modelsToRequest.add(mHash);
+                cacheMisses++;
+                serverModels.computeIfAbsent(ctx.uuid, ignored -> new ModelDownload()).models.add(ctx);
+                if (modelsToRequest.add(mHash)) {
+                    YesSteveModel.LOGGER.info("[YSM] Cache MISS or Invalid: " + ctx.uuid + " -> Requesting...");
+                }
             }
         }
 
         YesSteveModel.LOGGER.info("[YSM] Verified model cache in {} ms ({} hits, {} misses)",
                 TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - cacheCheckStart),
-                unkSize - modelsToRequest.size(), modelsToRequest.size());
+                unkSize - cacheMisses, cacheMisses);
 
         int unkSize2 = buf.readVarInt();
         List<ModelPackData> parsedPacks = new ArrayList<>();
@@ -447,9 +453,9 @@ public class ClientModelManager {
         }
 
         syncStep = 3;
-        pendingModelsCount.set(modelsToRequest.size());
+        pendingModelsCount.set(cacheMisses);
         if (!modelsToRequest.isEmpty()) {
-            onSyncProgress(modelsToRequest.size());
+            onSyncProgress(cacheMisses);
         }
         warmStarted = System.nanoTime();
         warmTotal = cachedParseTasks.size();
@@ -489,39 +495,48 @@ public class ClientModelManager {
         long hash2 = buf.readVarLong();
         UUID uuid = new UUID(hash1, hash2);
 
-        ServerModelContext ctx = serverModels.get(uuid);
-        if (ctx == null) {
+        ModelDownload download = serverModels.get(uuid);
+        if (download == null) {
             YesSteveModel.LOGGER.warn("[YSM] Received unexpected file chunk for model: " + uuid);
             return;
         }
+
+        if (download.completed) return;
 
         int totalSize = buf.readVarInt();
         int chunkOffset = buf.readVarInt();
         int chunkLength = buf.readVarInt();
 
-        // 首次接收时初始化缓冲区
-        if (ctx.fileBuffer == null) {
-            ctx.fileBuffer = new byte[totalSize];
-            ctx.totalSize = totalSize;
-            ctx.bytesReceived = 0;
+        if (chunkOffset != download.bytesReceived || chunkLength <= 0 || chunkOffset < 0
+                || chunkOffset > totalSize || chunkLength > totalSize - chunkOffset
+                || chunkLength > buf.getRawBuf().readableBytes()
+                || (download.fileBuffer != null && totalSize != download.fileBuffer.length)) {
+            YesSteveModel.LOGGER.warn("[YSM] Ignoring inconsistent file chunk for model: {}", uuid);
+            return;
+        }
+        if (download.fileBuffer == null) {
+            download.fileBuffer = new byte[totalSize];
         }
 
-        buf.getRawBuf().readBytes(ctx.fileBuffer, chunkOffset, chunkLength);
-        ctx.bytesReceived += chunkLength;
+        buf.getRawBuf().readBytes(download.fileBuffer, chunkOffset, chunkLength);
+        download.bytesReceived += chunkLength;
 
-        if (ctx.bytesReceived >= totalSize) {
-            byte[] fileBuffer = ctx.fileBuffer;
+        if (download.bytesReceived == totalSize) {
+            byte[] fileBuffer = download.fileBuffer;
+            download.fileBuffer = null;
+            download.completed = true;
+            List<ServerModelContext> models = List.copyOf(download.models);
 
             long generation = syncGeneration;
             byte[] serverKeySnapshot = serverKey;
             byte[] clientKeySnapshot = clientKey;
             String folder = currentCacheFolderName != null ? currentCacheFolderName : "default_cache";
-            CacheIdentity identity = new CacheIdentity(folder, ctx.uuid);
+            CacheIdentity identity = new CacheIdentity(folder, uuid);
             modelParseExecutor.prestartAllCoreThreads();
             modelParseQueue.addFirst(() -> {
                 if (generation != syncGeneration) return;
                 if (serverKeySnapshot == null || clientKeySnapshot == null) {
-                    onModelAssembled(generation, ctx.modelId, false);
+                    models.forEach(model -> onModelAssembled(generation, model.modelId, false));
                     return;
                 }
                 try {
@@ -542,10 +557,13 @@ public class ClientModelManager {
                     YesSteveModel.LOGGER.info("[YSM] Downloaded & Cached: " + outFile.getAbsolutePath());
 
                     byte[] decompressed = transcoded.decompressedModel();
-                    parseAndLoadModel(decompressed, decompressed.length, ctx.modelId, ctx.isAuth, outFile, identity, generation, false);
+                    for (ServerModelContext model : models) {
+                        parseAndLoadModel(decompressed, decompressed.length, model.modelId, model.isAuth,
+                                outFile, identity, generation, false);
+                    }
                 } catch (Exception e) {
-                    YesSteveModel.LOGGER.error("[YSM] Failed to save/parse downloaded model: " + ctx.modelId, e);
-                    onModelAssembled(generation, ctx.modelId, false);
+                    YesSteveModel.LOGGER.error("[YSM] Failed to save/parse downloaded model hash: " + uuid, e);
+                    models.forEach(model -> onModelAssembled(generation, model.modelId, false));
                 }
             });
         }

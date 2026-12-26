@@ -1,0 +1,10 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "rip.ysm.compat.smartnpc.mixin",
+  "plugin": "rip.ysm.compat.smartnpc.SmartNpcMixinPlugin",
+  "compatibilityLevel": "JAVA_21",
+  "injectors": { "defaultRequire": 1 },
+  "mixins": ["SmartNpcCompatMixin", "SmartNpcServerAdapterMixin"],
+  "client": ["SmartNpcRendererFactoryMixin"]
+}

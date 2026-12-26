@@ -23,7 +23,8 @@
   },
   "mixins": [
     "yes_steve_model.mixins.json",
-    "yes_steve_model_fabric.mixins.json"
+    "yes_steve_model_fabric.mixins.json",
+    "yes_steve_model_smartnpc.mixins.json"
   ],
   "depends": {
     "fabricloader": ">=0.17.0",
